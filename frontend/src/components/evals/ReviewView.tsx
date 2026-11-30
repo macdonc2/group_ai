@@ -4,13 +4,13 @@ import remarkGfm from 'remark-gfm';
 import { AlertTriangle, ArrowLeft, Check, Loader2, Pencil, Plus, X } from 'lucide-react';
 import { cn, formatTimestamp } from '../../lib/utils';
 import { useReviewStore } from '../../stores/reviewStore';
-import type { ReviewSummary, ReviewTrace, TraceReview } from '../../types';
+import type { ReviewSummary, ReviewTurn, ReviewUnit, TraceReview, TurnTrace } from '../../types';
 import { TraceViewer } from './TraceViewer';
 import { fmtMs, fmtUsd } from './treeModel';
 
-/** Trace review: read one real turn, write what went wrong, name it. No model is involved. */
+/** Trace review: read one real conversation whole, write what went wrong, name it. No model is involved. */
 export function ReviewView() {
-  const { selectedId, detail, summary, load, select } = useReviewStore();
+  const { selectedId, detail, summary, load } = useReviewStore();
 
   useEffect(() => {
     void load();
@@ -20,47 +20,103 @@ export function ReviewView() {
   if (!detail) {
     return <div className="flex-1 flex items-center justify-center"><Loader2 className="animate-spin text-slate-400" /></div>;
   }
+  return <ReviewDetail key={detail.id} detail={detail} known={(summary?.modes ?? []).map((m) => m.mode)} />;
+}
+
+/** One conversation and its review form. They share which turn went wrong, so it lives here. */
+function ReviewDetail({ detail, known }: { detail: ReviewUnit; known: string[] }) {
+  const select = useReviewStore((s) => s.select);
+  const [passed, setPassed] = useState<boolean | null>(detail.review?.passed ?? null);
+  const [firstBad, setFirstBad] = useState<string | null>(detail.review?.first_bad_trace_id ?? null);
+  const multi = detail.kind === 'conversation' && detail.turns.length > 1;
+  const last = detail.turns[detail.turns.length - 1];
+  const totalMs = detail.turns.reduce((n, t) => n + (t.trace?.total_ms ?? 0), 0);
+  const cost = detail.turns.reduce((n, t) => n + (t.trace?.usage?.cost_usd ?? 0), 0);
+  const markBad = (traceId: string) => {
+    setFirstBad(firstBad === traceId ? null : traceId);
+    setPassed(false); // pointing at a turn that went wrong means the conversation failed
+  };
+
   return (
     <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
       <div className="flex-1 min-w-0 min-h-0 overflow-y-auto">
-        <button onClick={() => select(null)} className="m-3 mb-0 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
-          <ArrowLeft size={13} /> Failure modes
-        </button>
-        <Turn detail={detail} />
+        <div className="p-3 pb-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+          <button onClick={() => select(null)} className="inline-flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200">
+            <ArrowLeft size={13} /> Failure modes
+          </button>
+          <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-medium text-slate-700 dark:text-slate-200">{detail.source}</span>
+          <span>{detail.turns.length} {detail.turns.length === 1 ? 'turn' : 'turns'}</span>
+          {last?.created_at && <span>{formatTimestamp(new Date(last.created_at + 'Z'))}</span>}
+          <span>{fmtMs(totalMs)}</span>
+          <span>{fmtUsd(cost)}</span>
+        </div>
+        <ol className="p-3 space-y-3">
+          {detail.turns.map((turn, i) => (
+            <TurnCard
+              key={turn.trace_id ?? `text-${i}`}
+              turn={turn}
+              index={i}
+              numbered={multi}
+              isFirstBad={!!turn.trace_id && turn.trace_id === firstBad}
+              onMarkBad={multi && turn.trace_id ? () => markBad(turn.trace_id as string) : undefined}
+            />
+          ))}
+        </ol>
       </div>
       <div className="lg:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-700 overflow-y-auto">
-        <ReviewForm key={detail.id} review={detail.review} known={(summary?.modes ?? []).map((m) => m.mode)} />
+        <ReviewForm
+          review={detail.review}
+          known={known}
+          passed={passed}
+          setPassed={(v) => { setPassed(v); if (v !== false) setFirstBad(null); }}
+          firstBad={multi ? firstBad : null}
+          firstBadLabel={firstBad ? `Turn ${detail.turns.findIndex((t) => t.trace_id === firstBad) + 1}` : null}
+          askForTurn={multi}
+          unitLabel={detail.kind === 'conversation' ? 'conversation' : 'turn'}
+        />
       </div>
     </div>
   );
 }
 
-function Turn({ detail }: { detail: ReviewTrace }) {
-  const { trace } = detail;
-  const tools = trace.tool_calls ?? [];
-  const retrievals = trace.retrievals ?? [];
+function TurnCard({ turn, index, numbered, isFirstBad, onMarkBad }: {
+  turn: ReviewTurn; index: number; numbered: boolean; isFirstBad: boolean; onMarkBad?: () => void;
+}) {
+  const trace = turn.trace;
+  const tools = trace?.tool_calls ?? [];
+  const retrievals = trace?.retrievals ?? [];
   return (
-    <div className="p-3 space-y-3 text-sm">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-        <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-medium text-slate-700 dark:text-slate-200">{detail.source}</span>
-        {detail.created_at && <span>{formatTimestamp(new Date(detail.created_at + 'Z'))}</span>}
-        <span>{fmtMs(trace.total_ms)}</span>
-        <span>{fmtUsd(trace.usage?.cost_usd)}</span>
-        <span>{tools.length} tool {tools.length === 1 ? 'call' : 'calls'}</span>
-      </div>
-      {trace.error && (
+    <li className={cn('rounded-lg border p-3 space-y-3 text-sm', isFirstBad ? 'border-red-500 ring-1 ring-red-500' : 'border-slate-200 dark:border-slate-700')}>
+      {(numbered || onMarkBad) && (
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          {numbered && <span className="font-semibold text-slate-700 dark:text-slate-200">Turn {index + 1}</span>}
+          {trace && <span>{fmtMs(trace.total_ms)} · {tools.length} tool {tools.length === 1 ? 'call' : 'calls'}</span>}
+          {!trace && <span>from before tracing: text only</span>}
+          {onMarkBad && (
+            <button
+              type="button"
+              aria-pressed={isFirstBad}
+              onClick={onMarkBad}
+              className={cn('ml-auto rounded border px-2 py-0.5', isFirstBad ? 'border-red-600 bg-red-600 text-white' : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800')}
+            >
+              {isFirstBad ? 'First went wrong here' : 'Went wrong here first'}
+            </button>
+          )}
+        </div>
+      )}
+      {trace?.error && (
         <div className="flex items-start gap-2 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs text-red-800 dark:text-red-200">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
           <span>The turn ended with an error: <span className="font-mono">{trace.error}</span></span>
         </div>
       )}
       <Block title="Asked">
-        <p className="whitespace-pre-wrap">{trace.user_input || <span className="text-slate-400">(nothing recorded)</span>}</p>
+        <p className="whitespace-pre-wrap">{turn.user || <span className="text-slate-400">(nothing recorded)</span>}</p>
       </Block>
       <Block title="Answered">
-        {trace.response ? (
+        {turn.response ? (
           <div className="prose prose-sm dark:prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{trace.response}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.response}</ReactMarkdown>
           </div>
         ) : (
           <p className="text-slate-400">(no reply recorded)</p>
@@ -110,13 +166,23 @@ function Turn({ detail }: { detail: ReviewTrace }) {
           </div>
         </Block>
       )}
-      <details className="rounded border border-slate-200 dark:border-slate-700">
-        <summary className="cursor-pointer px-2 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Full trace: steps, model calls, timing</summary>
+      {trace && <FullTrace turn={turn} trace={trace} />}
+    </li>
+  );
+}
+
+/** The step-by-step viewer is heavy, so it is only built when opened. */
+function FullTrace({ turn, trace }: { turn: ReviewTurn; trace: TurnTrace }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="rounded border border-slate-200 dark:border-slate-700" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer px-2 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Full trace: steps, model calls, timing</summary>
+      {open && (
         <div className="h-[640px] border-t border-slate-200 dark:border-slate-700">
-          <TraceViewer turns={[{ user: trace.user_input, response: trace.response, trace }]} />
+          <TraceViewer turns={[{ user: turn.user, response: turn.response, trace }]} />
         </div>
-      </details>
-    </div>
+      )}
+    </details>
   );
 }
 
@@ -129,9 +195,17 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function ReviewForm({ review, known }: { review: TraceReview | null; known: string[] }) {
+function ReviewForm({ review, known, passed, setPassed, firstBad, firstBadLabel, askForTurn, unitLabel }: {
+  review: TraceReview | null;
+  known: string[];
+  passed: boolean | null;
+  setPassed: (v: boolean | null) => void;
+  firstBad: string | null;
+  firstBadLabel: string | null;
+  askForTurn: boolean;
+  unitLabel: string;
+}) {
   const { save, saving, error } = useReviewStore();
-  const [passed, setPassed] = useState<boolean | null>(review?.passed ?? null);
   const [note, setNote] = useState(review?.note ?? '');
   const [modes, setModes] = useState<string[]>(review?.failure_modes ?? []);
   const [draft, setDraft] = useState('');
@@ -153,7 +227,7 @@ function ReviewForm({ review, known }: { review: TraceReview | null; known: stri
   const submit = async (thenNext: boolean) => {
     const pending = clean(draft);
     const all = pending && !modes.includes(pending) ? [...modes, pending] : modes;
-    const ok = await save({ passed, note, failure_modes: passed === true ? [] : all }, thenNext);
+    const ok = await save({ passed, note, failure_modes: passed === true ? [] : all, first_bad_trace_id: passed === false ? firstBad : null }, thenNext);
     if (ok && !thenNext) setSaved(true);
   };
   const suggestions = known.filter((m) => !modes.includes(m));
@@ -171,7 +245,7 @@ function ReviewForm({ review, known }: { review: TraceReview | null; known: stri
           onChange={(e) => { setNote(e.target.value); setSaved(false); }}
           rows={5}
           maxLength={4000}
-          placeholder="In your own words: what went wrong, or why this is fine. Write this before picking a name."
+          placeholder={`In your own words: what went wrong in this ${unitLabel}, or why it is fine. Write this before picking a name.`}
           className="mt-1 w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1.5 text-sm"
         />
       </label>
@@ -199,6 +273,14 @@ function ReviewForm({ review, known }: { review: TraceReview | null; known: stri
           </button>
         </div>
       </div>
+
+      {askForTurn && passed === false && (
+        <p className={cn('rounded border px-2 py-1.5 text-xs', firstBadLabel ? 'border-red-300 dark:border-red-800 text-red-800 dark:text-red-200' : 'border-dashed border-slate-300 dark:border-slate-600 text-slate-500')}>
+          {firstBadLabel
+            ? `First went wrong at ${firstBadLabel}. That turn is the one to keep as a regression case.`
+            : 'Which turn went wrong first? Mark it on the left with "Went wrong here first".'}
+        </p>
+      )}
 
       {passed !== true && (
         <div>
@@ -251,7 +333,7 @@ function ReviewForm({ review, known }: { review: TraceReview | null; known: stri
         </button>
       </div>
       <p className="text-[11px] text-slate-400 leading-snug">
-        {saved ? 'Saved. ' : ''}Ctrl or ⌘ + Enter saves and opens the next unreviewed turn. Saving with everything empty removes the review.
+        {saved ? 'Saved. ' : ''}Ctrl or ⌘ + Enter saves and opens the next one not yet reviewed. Saving with everything empty removes the review.
       </p>
     </form>
   );
@@ -270,13 +352,13 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
         <div>
           <h2 className="text-lg font-semibold">Trace review</h2>
           <p className="text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            Read your own real turns, write what went wrong, and give each failure a short name. The counts below
+            Read your own real conversations whole, write what went wrong, and give each failure a short name. A chat counts once however many turns it has. The counts below
             then say which failures are worth an evaluator or a fix. Nothing here calls a model.
           </p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <Tile label="Reviewed" value={`${summary.reviewed}`} sub={`of ${traces} traced turns`} />
+          <Tile label="Reviewed" value={`${summary.reviewed}`} sub={`of ${traces} conversations`} />
           <Tile label="Passed" value={`${summary.passed}`} />
           <Tile label="Failed" value={`${summary.failed}`} sub={summary.failed_without_mode ? `${summary.failed_without_mode} not yet named` : undefined} />
           <Tile label="Note only" value={`${summary.undecided}`} sub="no verdict yet" />
@@ -284,8 +366,8 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
 
         {summary.reviewed === 0 ? (
           <p className="rounded border border-dashed border-slate-300 dark:border-slate-600 p-4 text-slate-500">
-            Nothing reviewed yet. Pick a turn from the list to start. The list is in a fixed shuffled order, so reading
-            from the top samples across the last 30 days and not only the newest turns.
+            Nothing reviewed yet. Pick a conversation from the list to start. The list is in a fixed shuffled order, so reading
+            from the top samples across the last 30 days and not only the newest ones.
           </p>
         ) : (
           <p className={cn('rounded border px-3 py-2 text-xs leading-relaxed',
@@ -317,7 +399,7 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
                       <button
                         onClick={() => setFilter({ show: 'all', mode: m.mode })}
                         className={cn('flex-1 min-w-0 text-left truncate hover:underline', activeMode === m.mode && 'font-semibold')}
-                        title="List the turns with this failure mode"
+                        title="List the conversations with this failure mode"
                       >
                         {m.mode}
                       </button>
@@ -336,7 +418,7 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
               ))}
             </div>
             <p className="text-[11px] text-slate-400 mt-1 leading-snug">
-              The percentage is the share of failed turns that carry the name; a turn can carry several. Renaming onto
+              The percentage is the share of failed conversations that carry the name; one can carry several. Renaming onto
               an existing name merges the two.
             </p>
           </div>

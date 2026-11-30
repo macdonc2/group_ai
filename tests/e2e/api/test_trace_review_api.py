@@ -1,11 +1,13 @@
-"""Trace review API: the queue, saving and removing a review, the summary, renaming a failure
-mode, and that one admin cannot read or review another's turns.
+"""Trace review API: the queue of conversations, reading one whole, saving and removing a
+review, the first turn that went wrong, the summary, renaming a failure mode, the carry-over
+of reviews made turn by turn, and that one admin cannot read or review another's turns.
 
 Traces are written straight into the database; no model or network call happens.
 """
 
 import json
 import sqlite3
+import uuid
 from datetime import datetime, timedelta
 
 import pytest
@@ -19,35 +21,51 @@ pytestmark = pytest.mark.e2e
 API = "/api/v1"
 PASSWORD = "correct-horse-battery"
 REVIEW = f"{API}/evals/review"
+RUNNING = "c:chat:conv-running"      # a three-turn chat
+SOLO = "c:chat:conv-solo"            # a one-turn chat
+JOURNAL = "c:journal:journal:2026-11-29"
 
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _add_trace(db_path, trace_id: str, user_id: str, *, source: str = "chat", minutes_ago: int = 5,
-               error: str | None = None, tools: tuple[str, ...] = ()) -> None:
+def _stamp(minutes_ago: int) -> str:
+    return (datetime.utcnow() - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def _add_trace(db_path, trace_id: str, user_id: str, *, conversation: str = "conv-solo", source: str = "chat",
+               minutes_ago: int = 5, error: str | None = None, tools: tuple[str, ...] = ()) -> None:
     trace = {"user_input": f"question {trace_id}", "response": f"answer {trace_id}", "error": error,
              "tool_calls": [{"tool": t, "arguments": {}, "result": "ok", "success": True} for t in tools]}
     with sqlite3.connect(db_path) as db:
         db.execute(
             "INSERT INTO turn_traces (id, user_id, conversation_id, source, user_input, path, trace, total_ms, "
             "input_tokens, output_tokens, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (trace_id, user_id, "conv-1", source, trace["user_input"], "[]", json.dumps(trace), 1200.0, 10, 5, 0.01,
-             (datetime.utcnow() - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S.%f")),
+            (trace_id, user_id, conversation, source, trace["user_input"], "[]", json.dumps(trace), 1200.0, 10, 5, 0.01,
+             _stamp(minutes_ago)),
         )
+
+
+def _add_turn_review(db_path, trace_id: str, user_id: str, passed: bool | None, note: str, modes: list[str]) -> None:
+    """A review of a single turn, as the first version of the screen saved them."""
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO trace_reviews (id, trace_id, user_id, passed, note, failure_modes, created_at, updated_at) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   (str(uuid.uuid4()), trace_id, user_id, passed, note, json.dumps(modes), _stamp(3), _stamp(3)))
 
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """Two admins, Alice and Mallory, and an ordinary user, Bob. Alice has four traced turns."""
+    """Two admins, Alice and Mallory, and an ordinary user, Bob. Alice has a three-turn chat, a
+    one-turn chat, a journal day and two recipe pitches."""
     monkeypatch.setenv("SECRET_KEY", "k" * 48)
     get_settings.cache_clear()
     db_path = tmp_path / "review.db"
     settings = Settings(database_url=f"sqlite+aiosqlite:///{db_path}", debug=False)
     with TestClient(create_app(settings)) as client:
         boot = client.post(f"{API}/auth/bootstrap", json={"email": "alice@example.com", "password": PASSWORD}).json()
-        alice = boot["access_token"]
+        alice, alice_id = boot["access_token"], boot["user"]["id"]
         ids = {}
         for name in ("mallory", "bob"):
             user = client.post(f"{API}/auth/register", json={"email": f"{name}@example.com", "password": PASSWORD},
@@ -57,13 +75,16 @@ def world(tmp_path, monkeypatch):
             db.execute("UPDATE users SET is_superuser = 1 WHERE id = ?", (ids["mallory"],))
         tokens = {name: client.post(f"{API}/auth/login", json={"email": f"{name}@example.com", "password": PASSWORD})
                   .json()["access_token"] for name in ids}
-        _add_trace(db_path, "t-old", boot["user"]["id"], minutes_ago=40)
-        _add_trace(db_path, "t-tools", boot["user"]["id"], minutes_ago=30, tools=("web_search", "show_map"))
-        _add_trace(db_path, "t-error", boot["user"]["id"], minutes_ago=20, error="timeout", source="journal")
-        _add_trace(db_path, "t-new", boot["user"]["id"], minutes_ago=10)
-        _add_trace(db_path, "t-mallory", ids["mallory"], minutes_ago=5)
+        _add_trace(db_path, "run-1", alice_id, conversation="conv-running", minutes_ago=60)
+        _add_trace(db_path, "run-2", alice_id, conversation="conv-running", minutes_ago=58, tools=("web_search",))
+        _add_trace(db_path, "run-3", alice_id, conversation="conv-running", minutes_ago=56, error="timeout")
+        _add_trace(db_path, "solo-1", alice_id, minutes_ago=40, tools=("show_map", "web_search"))
+        _add_trace(db_path, "jour-1", alice_id, conversation="journal:2026-11-29", source="journal", minutes_ago=30)
+        _add_trace(db_path, "pitch-1", alice_id, conversation="recipes", source="recipes", minutes_ago=20)
+        _add_trace(db_path, "pitch-2", alice_id, conversation="recipes", source="recipes", minutes_ago=10)
+        _add_trace(db_path, "mal-1", ids["mallory"], conversation="conv-running", minutes_ago=5)
         yield {"client": client, "alice": _bearer(alice), "mallory": _bearer(tokens["mallory"]),
-               "bob": _bearer(tokens["bob"]), "db_path": db_path}
+               "bob": _bearer(tokens["bob"]), "db_path": db_path, "alice_id": alice_id}
     get_settings.cache_clear()
 
 
@@ -73,68 +94,92 @@ def _queue(world, who: str = "alice", **params) -> dict:
     return r.json()
 
 
-def _save(world, trace_id: str, who: str = "alice", **body):
-    return world["client"].put(f"{REVIEW}/traces/{trace_id}", json=body, headers=world[who])
+def _ids(world, who: str = "alice", **params) -> list[str]:
+    return [item["id"] for item in _queue(world, who, **params)["items"]]
 
 
-def test_queue_lists_own_unreviewed_turns_with_error_and_tools(world):
+def _unit(world, unit_id: str, who: str = "alice"):
+    return world["client"].get(f"{REVIEW}/unit", params={"id": unit_id}, headers=world[who])
+
+
+def _save(world, unit_id: str, who: str = "alice", **body):
+    return world["client"].put(f"{REVIEW}/unit", params={"id": unit_id}, json=body, headers=world[who])
+
+
+def test_queue_groups_turns_into_conversations_and_leaves_one_shot_turns_alone(world):
     queue = _queue(world, order="recent")
-    assert [item["id"] for item in queue["items"]] == ["t-new", "t-error", "t-tools", "t-old"]
-    assert queue["total"] == 4
+    assert [item["id"] for item in queue["items"]] == ["t:pitch-2", "t:pitch-1", JOURNAL, SOLO, RUNNING]
+    assert (queue["total"], queue["window_units"], queue["window_turns"]) == (5, 5, 7)
     by_id = {item["id"]: item for item in queue["items"]}
-    assert by_id["t-error"]["error"] == "timeout"
-    assert by_id["t-error"]["source"] == "journal"
-    assert by_id["t-tools"]["tools"] == ["web_search", "show_map"]
-    assert by_id["t-new"]["review"] is None
-    assert [item["id"] for item in _queue(world, order="recent", source="journal")["items"]] == ["t-error"]
+    running = by_id[RUNNING]
+    assert (running["kind"], running["turns"], running["tools"], running["errors"]) == ("conversation", 3, 1, 1)
+    assert running["title"] == "question run-1"          # named by how the conversation opened
+    assert running["error"] == "timeout"
+    assert by_id["t:pitch-1"]["kind"] == "turn"
+    assert by_id[SOLO]["tools"] == 2
+    assert _ids(world, order="recent", source="journal") == [JOURNAL]
 
 
 def test_random_order_is_the_same_on_every_request(world):
-    first = [item["id"] for item in _queue(world)["items"]]
-    assert first == [item["id"] for item in _queue(world)["items"]]
-    assert sorted(first) == ["t-error", "t-new", "t-old", "t-tools"]
+    first = _ids(world)
+    assert first == _ids(world)
+    assert sorted(first) == sorted([RUNNING, SOLO, JOURNAL, "t:pitch-1", "t:pitch-2"])
 
 
-def test_save_review_then_it_leaves_the_unreviewed_queue(world):
-    saved = _save(world, "t-tools", passed=False, note="Gave a street address nobody supplied.",
-                  failure_modes=["Made-up  Address", "made-up address", "Wrong tool"])
+def test_a_conversation_is_read_whole_in_turn_order(world):
+    detail = _unit(world, RUNNING).json()
+    assert [t["trace_id"] for t in detail["turns"]] == ["run-1", "run-2", "run-3"]
+    assert detail["turns"][1]["response"] == "answer run-2"
+    assert detail["turns"][2]["trace"]["error"] == "timeout"
+    assert (detail["kind"], detail["source"], detail["review"]) == ("conversation", "chat", None)
+    pitch = _unit(world, "t:pitch-1").json()
+    assert (pitch["kind"], [t["trace_id"] for t in pitch["turns"]]) == ("turn", ["pitch-1"])
+
+
+def test_save_a_failed_conversation_with_the_turn_that_went_wrong(world):
+    saved = _save(world, RUNNING, passed=False, note="Lost the plan on the last turn.",
+                  failure_modes=["Forgot Earlier  Turn", "forgot earlier turn", "Timed out"],
+                  first_bad_trace_id="run-3")
     assert saved.status_code == 200, saved.text
-    assert saved.json()["review"]["failure_modes"] == ["made-up address", "wrong tool"]
+    review = saved.json()["review"]
+    assert review["failure_modes"] == ["forgot earlier turn", "timed out"]
+    assert review["first_bad_trace_id"] == "run-3"
 
-    assert "t-tools" not in [item["id"] for item in _queue(world)["items"]]
-    assert [item["id"] for item in _queue(world, show="failed")["items"]] == ["t-tools"]
-    assert [item["id"] for item in _queue(world, show="all", mode="Wrong Tool")["items"]] == ["t-tools"]
+    assert RUNNING not in _ids(world)
+    assert _ids(world, show="failed") == [RUNNING]
+    assert _ids(world, show="all", mode="Timed Out") == [RUNNING]
+    assert _unit(world, RUNNING).json()["review"]["note"] == "Lost the plan on the last turn."
 
-    detail = world["client"].get(f"{REVIEW}/traces/t-tools", headers=world["alice"]).json()
-    assert detail["trace"]["response"] == "answer t-tools"
-    assert detail["review"]["note"] == "Gave a street address nobody supplied."
-
-    # Saving again replaces the review; there is one per trace and reader.
-    assert _save(world, "t-tools", passed=True, note="On a second read this is fine.").status_code == 200
-    again = world["client"].get(f"{REVIEW}/traces/t-tools", headers=world["alice"]).json()["review"]
-    assert again["passed"] is True
-    assert again["failure_modes"] == []
+    # Saving again replaces it. A pass has no failure modes and no turn that went wrong.
+    assert _save(world, RUNNING, passed=True, note="Fine on a second read.", first_bad_trace_id="run-3").status_code == 200
+    again = _unit(world, RUNNING).json()["review"]
+    assert (again["passed"], again["failure_modes"], again["first_bad_trace_id"]) == (True, [], None)
 
 
-def test_a_passing_turn_cannot_carry_failure_modes(world):
-    assert _save(world, "t-new", passed=True, failure_modes=["wrong tool"]).status_code == 422
+def test_the_turn_that_went_wrong_must_belong_to_the_conversation(world):
+    assert _save(world, RUNNING, passed=False, first_bad_trace_id="solo-1").status_code == 422
+    assert _save(world, RUNNING, passed=False, first_bad_trace_id="mal-1").status_code == 422
+
+
+def test_a_passing_conversation_cannot_carry_failure_modes(world):
+    assert _save(world, SOLO, passed=True, failure_modes=["wrong tool"]).status_code == 422
 
 
 def test_an_empty_review_removes_it(world):
-    assert _save(world, "t-new", note="look again later").json()["review"]["passed"] is None
+    assert _save(world, SOLO, note="look again later").json()["review"]["passed"] is None
     assert _queue(world, show="reviewed")["total"] == 1
-    assert _save(world, "t-new").json() == {"review": None}
+    assert _save(world, SOLO).json() == {"review": None}
     assert _queue(world, show="reviewed")["total"] == 0
 
 
-def test_summary_and_rename(world):
-    _save(world, "t-old", passed=True)
-    _save(world, "t-tools", passed=False, failure_modes=["wrong tool"])
-    _save(world, "t-error", passed=False, failure_modes=["bad tool choice", "timed out"])
+def test_summary_counts_conversations_not_turns_and_rename_covers_both_kinds(world):
+    _save(world, SOLO, passed=True)
+    _save(world, RUNNING, passed=False, failure_modes=["wrong tool"])
+    _save(world, "t:pitch-1", passed=False, failure_modes=["bad tool choice", "timed out"])
     summary = world["client"].get(f"{REVIEW}/summary", headers=world["alice"]).json()
     assert (summary["reviewed"], summary["passed"], summary["failed"]) == (3, 1, 2)
-    assert {m["mode"] for m in summary["modes"]} == {"wrong tool", "bad tool choice", "timed out"}
-    assert {"source": "chat", "traces": 3, "reviewed": 2} in summary["sources"]
+    assert {"source": "chat", "traces": 2, "reviewed": 2} in summary["sources"]       # two chats, four turns
+    assert {"source": "recipes", "traces": 2, "reviewed": 1} in summary["sources"]
 
     renamed = world["client"].post(f"{REVIEW}/modes/rename", json={"old": "Wrong Tool", "new": "bad tool choice"},
                                    headers=world["alice"])
@@ -143,22 +188,96 @@ def test_summary_and_rename(world):
     assert [(m["mode"], m["count"]) for m in modes] == [("bad tool choice", 2), ("timed out", 1)]
 
 
-def test_another_admin_sees_and_changes_nothing_of_mine(world):
-    _save(world, "t-tools", passed=False, failure_modes=["wrong tool"])
+def test_reviews_made_turn_by_turn_become_one_conversation_review(world):
+    _add_turn_review(world["db_path"], "run-1", world["alice_id"], True, "fine", [])
+    _add_turn_review(world["db_path"], "run-2", world["alice_id"], False, "searched the wrong thing", ["wrong tool"])
+    _add_turn_review(world["db_path"], "run-3", world["alice_id"], False, "then timed out", ["timed out"])
+    _add_turn_review(world["db_path"], "pitch-1", world["alice_id"], False, "bland", ["boring pitch"])
 
-    assert [item["id"] for item in _queue(world, "mallory", show="all")["items"]] == ["t-mallory"]
-    assert world["client"].get(f"{REVIEW}/traces/t-tools", headers=world["mallory"]).status_code == 404
-    assert _save(world, "t-tools", "mallory", passed=True).status_code == 404
+    review = _unit(world, RUNNING).json()["review"]
+    assert review["passed"] is False
+    assert review["first_bad_trace_id"] == "run-2"                      # the earliest failed turn
+    assert review["failure_modes"] == ["wrong tool", "timed out"]
+    assert review["note"] == "fine\n\nsearched the wrong thing\n\nthen timed out"
+    # A one-shot turn keeps its own review, and nothing is counted twice.
+    assert _unit(world, "t:pitch-1").json()["review"]["failure_modes"] == ["boring pitch"]
+    summary = world["client"].get(f"{REVIEW}/summary", headers=world["alice"]).json()
+    assert (summary["reviewed"], summary["failed"]) == (2, 2)
+    with sqlite3.connect(world["db_path"]) as db:
+        assert db.execute("SELECT trace_id FROM trace_reviews").fetchall() == [("pitch-1",)]
+
+
+def test_another_admin_sees_and_changes_nothing_of_mine(world):
+    _save(world, RUNNING, passed=False, failure_modes=["wrong tool"])
+
+    # Mallory has a turn in a conversation with the same id; she sees only her own turn of it.
+    assert _ids(world, "mallory", show="all") == [RUNNING]
+    hers = _unit(world, RUNNING, "mallory").json()
+    assert [t["trace_id"] for t in hers["turns"]] == ["mal-1"]
+    assert hers["review"] is None
+    assert _unit(world, SOLO, "mallory").status_code == 404
+    assert _unit(world, "t:pitch-1", "mallory").status_code == 404
+    assert _save(world, "t:pitch-1", "mallory", passed=True).status_code == 404
     assert world["client"].get(f"{REVIEW}/summary", headers=world["mallory"]).json()["reviewed"] == 0
     renamed = world["client"].post(f"{REVIEW}/modes/rename", json={"old": "wrong tool", "new": "x"},
                                    headers=world["mallory"])
     assert renamed.json()["changed"] == 0
-    mine = world["client"].get(f"{REVIEW}/traces/t-tools", headers=world["alice"]).json()["review"]
-    assert mine["failure_modes"] == ["wrong tool"]
+    # Her own review of her own turn does not touch mine.
+    assert _save(world, RUNNING, "mallory", passed=True).status_code == 200
+    mine = _unit(world, RUNNING).json()["review"]
+    assert (mine["passed"], mine["failure_modes"]) == (False, ["wrong tool"])
 
 
-def test_ordinary_users_are_refused(world):
+def test_bad_unit_ids_and_ordinary_users_are_refused(world):
+    for bad in ("nope", "c:chat:", "c:recipes:recipes", "t:", "c:chat:no-such-conversation"):
+        assert _unit(world, bad).status_code == 404, bad
     assert world["client"].get(f"{REVIEW}/queue", headers=world["bob"]).status_code == 403
     assert world["client"].get(f"{REVIEW}/summary", headers=world["bob"]).status_code == 403
-    assert _save(world, "t-new", "bob", passed=True).status_code == 403
+    assert _save(world, SOLO, "bob", passed=True).status_code == 403
     assert world["client"].get(f"{REVIEW}/queue").status_code in (401, 403)
+
+
+def test_a_chat_shows_turns_from_before_tracing_as_text_only(world):
+    """A stored chat with three turns of messages, of which only the last two were traced."""
+    db_path, alice_id = world["db_path"], world["alice_id"]
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO conversations (id, user_id, title, tags, topic_keywords, total_tokens_used, "
+                   "context_window_size, custom_data, is_archived, created_at, updated_at) "
+                   "VALUES ('conv-old', ?, 'Trip', '[]', '[]', 0, 20, '{}', 0, ?, ?)", (alice_id, _stamp(90), _stamp(70)))
+        turns = [("early question", "early answer", 90), ("question old-2", "stored answer 2", 80),
+                 ("question old-3", "stored answer 3", 70)]
+        for n, (asked, answered, ago) in enumerate(turns):
+            for role, content, offset in (("user", asked, 0), ("assistant", answered, -1)):
+                db.execute("INSERT INTO messages (id, conversation_id, role, content, content_metadata, tool_calls, "
+                           "token_count, created_at) VALUES (?, 'conv-old', ?, ?, '{}', '[]', 0, ?)",
+                           (f"m{n}{role[0]}", role, content, _stamp(ago + offset)))
+    _add_trace(db_path, "old-2", alice_id, conversation="conv-old", minutes_ago=80)
+    _add_trace(db_path, "old-3", alice_id, conversation="conv-old", minutes_ago=70)
+
+    detail = _unit(world, "c:chat:conv-old").json()
+    assert [(t["user"], t["trace_id"]) for t in detail["turns"]] == [
+        ("early question", None), ("question old-2", "old-2"), ("question old-3", "old-3")]
+    assert detail["turns"][0]["trace"] is None
+    assert detail["turns"][0]["response"] == "early answer"
+    assert detail["turns"][1]["response"] == "stored answer 2"        # the stored message, not the trace's copy
+    assert _save(world, "c:chat:conv-old", passed=False, first_bad_trace_id="old-3").status_code == 200
+
+
+def test_two_requests_carrying_reviews_over_at_once_do_not_fail(world, monkeypatch):
+    """The screen loads the queue and the summary together. If both start the carry-over, the
+    second finds the conversation review already written and must not error or duplicate it."""
+    from agent_system.adapters.inbound.api.routes import evals as evals_routes
+
+    _add_turn_review(world["db_path"], "run-2", world["alice_id"], False, "searched the wrong thing", ["wrong tool"])
+    assert _unit(world, RUNNING).json()["review"]["failure_modes"] == ["wrong tool"]       # first request wins
+    _add_turn_review(world["db_path"], "run-3", world["alice_id"], False, "a late straggler", ["timed out"])
+
+    async def stale_read(session, user_id):     # the second request read before the first one committed
+        return set()
+
+    monkeypatch.setattr(evals_routes, "_reviewed_conversations", stale_read)
+    summary = world["client"].get(f"{REVIEW}/summary", headers=world["alice"])
+    assert summary.status_code == 200, summary.text
+    assert (summary.json()["reviewed"], summary.json()["failed"]) == (1, 1)                # counted once
+    assert _queue(world, show="all")["total"] == 5
+    assert _unit(world, RUNNING).json()["review"]["failure_modes"] == ["wrong tool"]       # the saved review stands

@@ -112,3 +112,23 @@ class TraceReviewModel(Base):
     failure_modes: Mapped[list[str]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ConversationReviewModel(Base):
+    """A person's reading of one whole conversation of theirs (a chat, a group chat, a day of
+    journal messages): verdict, note, failure modes and the first turn that went wrong.
+    One review per conversation and reader. Stand-alone turns use `trace_reviews`."""
+
+    __tablename__ = "conversation_reviews"
+    __table_args__ = (UniqueConstraint("user_id", "source", "conversation_id", name="uq_conversation_review"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    source: Mapped[str] = mapped_column(String(16))
+    conversation_id: Mapped[str] = mapped_column(String(64), index=True)
+    passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # None = noted, not yet judged
+    note: Mapped[str] = mapped_column(Text, default="")
+    failure_modes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    first_bad_trace_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

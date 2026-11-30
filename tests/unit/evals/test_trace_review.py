@@ -76,3 +76,55 @@ def test_nothing_named_is_never_settled() -> None:
     assert out["settled"] is False
     assert out["modes"] == []
     assert summarise([])["reviewed"] == 0
+
+
+# -- units: a conversation is reviewed whole, a one-shot turn alone ----------------------
+
+
+def test_chat_group_and_journal_turns_belong_to_their_conversation() -> None:
+    from agent_system.evals.trace_review import parse_unit, unit_for
+
+    chat = unit_for("chat", "abc", "t1")
+    assert (chat.kind, chat.id) == ("conversation", "c:chat:abc")
+    assert unit_for("chat", "abc", "t2").id == chat.id
+    journal = unit_for("journal", "journal:2026-11-29", "t3")
+    assert journal.id == "c:journal:journal:2026-11-29"
+    assert parse_unit(journal.id) == journal                     # the id's own colons survive
+
+
+def test_recipe_and_graph_turns_stand_alone() -> None:
+    from agent_system.evals.trace_review import parse_unit, unit_for
+
+    a, b = unit_for("recipes", "recipes", "t1"), unit_for("recipes", "recipes", "t2")
+    assert (a.kind, a.id, b.id) == ("turn", "t:t1", "t:t2")
+    assert parse_unit("t:t1").trace_id == "t1"
+    assert unit_for("graph", "graph-explorer", "t9").kind == "turn"
+
+
+def test_malformed_unit_ids_parse_to_none() -> None:
+    from agent_system.evals.trace_review import parse_unit
+
+    for bad in ("", "x", "t:", "c:", "c:chat", "c:chat:", "c::abc", "c:recipes:recipes", "q:chat:abc"):
+        assert parse_unit(bad) is None, bad
+
+
+def test_merging_turn_reviews_fails_on_any_failure_and_marks_the_first() -> None:
+    from agent_system.evals.trace_review import merge_turn_reviews
+
+    merged = merge_turn_reviews([
+        {"trace_id": "t1", "passed": True, "note": "ok", "failure_modes": []},
+        {"trace_id": "t2", "passed": False, "note": "wrong tool", "failure_modes": ["Wrong Tool"]},
+        {"trace_id": "t3", "passed": False, "note": "", "failure_modes": ["wrong tool", "slow"]},
+    ])
+    assert merged == {"passed": False, "note": "ok\n\nwrong tool", "failure_modes": ["wrong tool", "slow"],
+                      "first_bad_trace_id": "t2"}
+
+
+def test_merging_without_a_failure_passes_or_stays_undecided() -> None:
+    from agent_system.evals.trace_review import merge_turn_reviews
+
+    passed = merge_turn_reviews([{"trace_id": "t1", "passed": None, "note": "hm", "failure_modes": ["odd"]},
+                                 {"trace_id": "t2", "passed": True, "note": "", "failure_modes": []}])
+    assert (passed["passed"], passed["failure_modes"], passed["first_bad_trace_id"]) == (True, [], None)
+    noted = merge_turn_reviews([{"trace_id": "t1", "passed": None, "note": "hm", "failure_modes": ["odd"]}])
+    assert (noted["passed"], noted["failure_modes"]) == (None, ["odd"])

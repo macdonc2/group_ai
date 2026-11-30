@@ -12,10 +12,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import IntegrityError
 
 from agent_system.adapters.inbound.api.auth import RequireSuperuser
 from agent_system.adapters.inbound.api.dependencies import SessionDep
 from agent_system.adapters.outbound.persistence import (
+    ConversationReviewModel,
     EvalCaseResultModel,
     EvalHumanLabelModel,
     EvalRunModel,
@@ -354,8 +356,11 @@ async def get_trace(trace_id: str, token: RequireSuperuser, session: SessionDep)
 
 
 # ---------------------------------------------------------------------------
-# Trace review: a person reads real turns and names what went wrong
-# (evals/trace_review.py). Own traces only; no model is involved.
+# Trace review: a person reads their own real conversations and names what went
+# wrong (evals/trace_review.py). Own data only; no model is involved.
+#
+# A review covers a *unit*: a whole conversation (chat, group chat, a day of journal
+# messages) or, for one-shot features, a single turn. Unit ids come from `Unit.id`.
 # ---------------------------------------------------------------------------
 
 
@@ -365,6 +370,7 @@ class ReviewIn(BaseModel):
     passed: bool | None = None
     note: str = Field(default="", max_length=4000)
     failure_modes: list[str] = Field(default_factory=list, max_length=8)
+    first_bad_trace_id: str | None = Field(default=None, max_length=36)  # the first turn that went wrong
 
     @model_validator(mode="after")
     def _consistent(self) -> ReviewIn:
@@ -373,7 +379,9 @@ class ReviewIn(BaseModel):
         self.note = self.note.strip()
         self.failure_modes = normalise_modes(self.failure_modes)
         if self.passed is True and self.failure_modes:
-            raise ValueError("a turn marked as passing cannot carry failure modes")
+            raise ValueError("a conversation marked as passing cannot carry failure modes")
+        if self.passed is not False:
+            self.first_bad_trace_id = None  # only a failed conversation has a turn that went wrong
         return self
 
     @property
@@ -386,16 +394,75 @@ class ModeRename(BaseModel):
     new: str = Field(min_length=1, max_length=60)
 
 
-def _review_out(row: TraceReviewModel | None) -> dict[str, Any] | None:
+def _review_out(row: Any) -> dict[str, Any] | None:
     if row is None:
         return None
     return {"passed": row.passed, "note": row.note, "failure_modes": list(row.failure_modes or []),
+            "first_bad_trace_id": getattr(row, "first_bad_trace_id", None),
             "updated_at": row.updated_at.isoformat() if row.updated_at else None}
 
 
-async def _own_reviews(session: Any, user_id: str) -> dict[str, TraceReviewModel]:
-    rows = (await session.execute(select(TraceReviewModel).where(TraceReviewModel.user_id == user_id))).scalars()
-    return {row.trace_id: row for row in rows}
+async def _reviewed_conversations(session: Any, user_id: str) -> set[tuple[str, str]]:
+    return {(r.source, r.conversation_id) for r in (await session.execute(
+        select(ConversationReviewModel).where(ConversationReviewModel.user_id == user_id))).scalars()}
+
+
+async def _carry_over_turn_reviews(session: Any, user_id: str) -> int:
+    """Turn the caller's reviews of single turns inside conversations into conversation reviews.
+
+    The first version of this screen reviewed one turn at a time. Those reviews are merged per
+    conversation (`merge_turn_reviews`) and removed, unless the conversation already has a
+    review, in which case the turn reviews are left alone. Safe to run on every request.
+    """
+    from agent_system.evals.trace_review import SINGLE_TURN_SOURCES, merge_turn_reviews
+
+    rows = (await session.execute(
+        select(TraceReviewModel, TurnTraceModel)
+        .join(TurnTraceModel, TurnTraceModel.id == TraceReviewModel.trace_id)
+        .where(TraceReviewModel.user_id == user_id, TurnTraceModel.source.not_in(SINGLE_TURN_SOURCES))
+        .order_by(TurnTraceModel.created_at)
+    )).all()
+    if not rows:
+        return 0
+    have = await _reviewed_conversations(session, user_id)
+    grouped: dict[tuple[str, str], list[tuple[Any, Any]]] = {}
+    for review, trace in rows:
+        grouped.setdefault((trace.source, trace.conversation_id), []).append((review, trace))
+    moved = 0
+    for (source, conversation_id), pairs in grouped.items():
+        if (source, conversation_id) in have:
+            continue
+        merged = merge_turn_reviews([{"trace_id": t.id, "passed": r.passed, "note": r.note,
+                                      "failure_modes": r.failure_modes} for r, t in pairs])
+        session.add(ConversationReviewModel(
+            id=str(uuid.uuid4()), user_id=user_id, source=source, conversation_id=conversation_id,
+            created_at=min(r.created_at for r, _ in pairs), **merged))
+        for review, _ in pairs:
+            await session.delete(review)
+        moved += 1
+    if moved:
+        try:
+            await session.commit()
+        except IntegrityError:
+            # The screen asks for the queue and the summary at once, so two requests can do this
+            # carry-over together. The loser finds the conversation reviews already there: the
+            # other request did the same work on the same rows, so undo this copy and carry on.
+            await session.rollback()
+            return 0
+    return moved
+
+
+async def _reviews_by_unit(session: Any, user_id: str) -> dict[str, Any]:
+    """The caller's saved reviews, keyed by unit id."""
+    from agent_system.evals.trace_review import Unit
+
+    out: dict[str, Any] = {}
+    for row in (await session.execute(
+            select(ConversationReviewModel).where(ConversationReviewModel.user_id == user_id))).scalars():
+        out[Unit("conversation", source=row.source, conversation_id=row.conversation_id).id] = row
+    for row in (await session.execute(select(TraceReviewModel).where(TraceReviewModel.user_id == user_id))).scalars():
+        out.setdefault(Unit("turn", trace_id=row.trace_id).id, row)
+    return out
 
 
 @router.get("/review/queue")
@@ -409,26 +476,37 @@ async def review_queue(
     since_days: int = Query(30, ge=1, le=365),
     limit: int = Query(100, ge=1, le=200),
 ) -> dict[str, Any]:
-    """The caller's own traced turns to read, with any review already saved.
+    """The caller's own conversations (and stand-alone turns) to read, with any saved review.
 
-    `order=random` is a fixed shuffle (see `trace_review.shuffled`), so reading from the top
-    samples the whole window instead of the newest turns.
+    A conversation is listed when one of its turns falls in the window. `order=random` is a
+    fixed shuffle (see `trace_review.shuffled`), so reading from the top samples the whole
+    window instead of the newest conversations.
     """
-    from agent_system.evals.trace_review import normalise_mode, shuffled
+    from agent_system.evals.trace_review import normalise_mode, shuffled, unit_for
 
-    stmt = (select(TurnTraceModel.id, TurnTraceModel.source, TurnTraceModel.user_input, TurnTraceModel.total_ms,
+    await _carry_over_turn_reviews(session, token.user_id)
+    stmt = (select(TurnTraceModel.id, TurnTraceModel.source, TurnTraceModel.conversation_id, TurnTraceModel.user_input,
                    TurnTraceModel.cost_usd, TurnTraceModel.created_at)
             .where(TurnTraceModel.user_id == token.user_id,
                    TurnTraceModel.created_at >= datetime.utcnow() - timedelta(days=since_days))
-            .order_by(desc(TurnTraceModel.created_at)).limit(2000))
+            .order_by(TurnTraceModel.created_at).limit(5000))
     if source:
         stmt = stmt.where(TurnTraceModel.source == source)
-    rows = (await session.execute(stmt)).all()
-    reviews = await _own_reviews(session, token.user_id)
+    units: dict[str, dict[str, Any]] = {}
+    for row in (await session.execute(stmt)).all():
+        unit = unit_for(row.source, row.conversation_id, row.id)
+        entry = units.setdefault(unit.id, {
+            "id": unit.id, "kind": unit.kind, "source": row.source, "title": (row.user_input or "")[:300],
+            "turns": 0, "cost_usd": 0.0, "trace_ids": [], "last_at": row.created_at})
+        entry["turns"] += 1
+        entry["cost_usd"] += row.cost_usd or 0.0
+        entry["trace_ids"].append(row.id)
+        entry["last_at"] = max(entry["last_at"], row.created_at)
+    reviews = await _reviews_by_unit(session, token.user_id)
     wanted_mode = normalise_mode(mode) if mode else None
 
-    def keep(trace_id: str) -> bool:
-        review = reviews.get(trace_id)
+    def keep(unit_id: str) -> bool:
+        review = reviews.get(unit_id)
         if wanted_mode and (review is None or wanted_mode not in (review.failure_modes or [])):
             return False
         if show == "unreviewed":
@@ -439,81 +517,145 @@ async def review_queue(
             return review is not None and review.passed is False
         return True
 
-    kept = [row for row in rows if keep(row.id)]
+    kept = [u for u in units.values() if keep(u["id"])]
     if order == "random":
-        by_id = {row.id: row for row in kept}
+        by_id = {u["id"]: u for u in kept}
         kept = [by_id[i] for i in shuffled(by_id)]
+    else:
+        kept.sort(key=lambda u: u["last_at"], reverse=True)
     page = kept[:limit]
-    # The error and the tools called live in the trace JSON; read it only for the rows shown.
+    # Errors and tool calls live in the trace JSON; read it only for the units shown.
+    shown_ids = [tid for u in page for tid in u["trace_ids"]]
     details = dict((await session.execute(
-        select(TurnTraceModel.id, TurnTraceModel.trace).where(TurnTraceModel.id.in_([row.id for row in page]))
-    )).all()) if page else {}
+        select(TurnTraceModel.id, TurnTraceModel.trace).where(TurnTraceModel.id.in_(shown_ids))
+    )).all()) if shown_ids else {}
 
-    def item(row: Any) -> dict[str, Any]:
-        trace = details.get(row.id) or {}
+    def item(u: dict[str, Any]) -> dict[str, Any]:
+        traces = [details.get(tid) or {} for tid in u["trace_ids"]]
+        errors = [t.get("error") for t in traces if t.get("error")]
         return {
-            "id": row.id, "source": row.source, "user_input": (row.user_input or "")[:300],
-            "error": trace.get("error"), "tools": [call.get("tool") for call in trace.get("tool_calls") or []][:12],
-            "total_ms": row.total_ms, "cost_usd": row.cost_usd,
-            "created_at": row.created_at.isoformat() if row.created_at else None,
-            "review": _review_out(reviews.get(row.id)),
+            "id": u["id"], "kind": u["kind"], "source": u["source"], "title": u["title"], "turns": u["turns"],
+            "errors": len(errors), "error": errors[0] if errors else None,
+            "tools": sum(len(t.get("tool_calls") or []) for t in traces),
+            "cost_usd": round(u["cost_usd"], 6), "last_at": u["last_at"].isoformat() if u["last_at"] else None,
+            "review": _review_out(reviews.get(u["id"])),
         }
 
-    return {"total": len(kept), "window_traces": len(rows), "items": [item(row) for row in page]}
+    return {"total": len(kept), "window_units": len(units), "window_turns": sum(u["turns"] for u in units.values()),
+            "items": [item(u) for u in page]}
 
 
 @router.get("/review/summary")
 async def review_summary(token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
-    """Verdict counts, failure modes by frequency, and whether new ones are still turning up."""
-    from agent_system.evals.trace_review import Review, summarise
+    """Verdict counts, failure modes by frequency, and whether new ones are still turning up.
+    Counts are of units: a twelve-turn conversation counts once."""
+    from agent_system.evals.trace_review import SINGLE_TURN_SOURCES, Review, summarise, unit_for
 
-    rows = (await session.execute(
+    await _carry_over_turn_reviews(session, token.user_id)
+    conversations = (await session.execute(
+        select(ConversationReviewModel).where(ConversationReviewModel.user_id == token.user_id))).scalars().all()
+    turns = (await session.execute(  # stand-alone turns only: a turn inside a conversation is covered by it
         select(TraceReviewModel, TurnTraceModel.source)
         .join(TurnTraceModel, TurnTraceModel.id == TraceReviewModel.trace_id)
-        .where(TraceReviewModel.user_id == token.user_id)
+        .where(TraceReviewModel.user_id == token.user_id, TurnTraceModel.source.in_(SINGLE_TURN_SOURCES))
     )).all()
-    traces = dict((await session.execute(
-        select(TurnTraceModel.source, func.count()).where(TurnTraceModel.user_id == token.user_id)
-        .group_by(TurnTraceModel.source)
-    )).all())
-    return summarise(
-        [Review(passed=r.passed, modes=tuple(r.failure_modes or []), at=r.created_at, source=source)
-         for r, source in rows],
-        traces,
-    )
+    reviews = [Review(passed=r.passed, modes=tuple(r.failure_modes or []), at=r.created_at, source=r.source)
+               for r in conversations]
+    reviews += [Review(passed=r.passed, modes=tuple(r.failure_modes or []), at=r.created_at, source=source)
+                for r, source in turns]
+    units_by_source: dict[str, set[str]] = {}
+    for trace_id, source, conversation_id in (await session.execute(
+            select(TurnTraceModel.id, TurnTraceModel.source, TurnTraceModel.conversation_id)
+            .where(TurnTraceModel.user_id == token.user_id))).all():
+        units_by_source.setdefault(source, set()).add(unit_for(source, conversation_id, trace_id).id)
+    return summarise(reviews, {source: len(ids) for source, ids in units_by_source.items()})
 
 
-@router.get("/review/traces/{trace_id}")
-async def review_trace(trace_id: str, token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
-    t = await session.get(TurnTraceModel, trace_id)
-    if not t or t.user_id != token.user_id:
-        raise HTTPException(status_code=404, detail="Trace not found")
-    review = (await session.execute(
-        select(TraceReviewModel).where(TraceReviewModel.trace_id == trace_id, TraceReviewModel.user_id == token.user_id)
-    )).scalar_one_or_none()
-    return {"id": t.id, "source": t.source, "conversation_id": t.conversation_id,
-            "created_at": t.created_at.isoformat() if t.created_at else None,
-            "trace": t.trace, "review": _review_out(review)}
+async def _load_unit(session: Any, unit_id: str, user_id: str) -> tuple[Any, list[dict[str, Any]]] | None:
+    """(unit, turns in order) for one of the caller's units, or None when it is not theirs.
+    Each turn is `{trace_id, user, response, trace, created_at}`; `trace` is null for a chat
+    turn from before tracing, which has its text but nothing to inspect."""
+    from agent_system.evals.conversations import load_conversation
+    from agent_system.evals.trace_review import Unit, parse_unit
+
+    unit = parse_unit(unit_id)
+    if unit is None:
+        return None
+    if unit.kind == "turn":
+        t = await session.get(TurnTraceModel, unit.trace_id)
+        if not t or t.user_id != user_id:
+            return None
+        return Unit("turn", source=t.source, conversation_id=t.conversation_id, trace_id=t.id), [_turn_out(t)]
+    traces = (await session.execute(
+        select(TurnTraceModel).where(TurnTraceModel.user_id == user_id, TurnTraceModel.source == unit.source,
+                                     TurnTraceModel.conversation_id == unit.conversation_id)
+        .order_by(TurnTraceModel.created_at)
+    )).scalars().all()
+    if not traces:
+        return None
+    if unit.source == "chat":  # the stored messages also hold turns from before tracing
+        loaded = await load_conversation(session, unit.conversation_id, user_id)
+        if loaded is not None and loaded[1]:
+            return unit, [{"trace_id": turn["trace_id"], "user": turn["user"], "response": turn["response"],
+                           "trace": turn["trace"], "created_at": turn["at"]} for turn in loaded[1]]
+    return unit, [_turn_out(t) for t in traces]
 
 
-@router.put("/review/traces/{trace_id}")
-async def save_review(trace_id: str, payload: ReviewIn, token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
-    """Save, replace or (when everything is empty) remove the caller's review of one of their turns."""
-    t = await session.get(TurnTraceModel, trace_id)
-    if not t or t.user_id != token.user_id:
-        raise HTTPException(status_code=404, detail="Trace not found")
-    row = (await session.execute(
-        select(TraceReviewModel).where(TraceReviewModel.trace_id == trace_id, TraceReviewModel.user_id == token.user_id)
-    )).scalar_one_or_none()
+def _turn_out(t: TurnTraceModel) -> dict[str, Any]:
+    trace = t.trace or {}
+    return {"trace_id": t.id, "user": trace.get("user_input") or t.user_input, "response": trace.get("response") or "",
+            "trace": trace, "created_at": t.created_at.isoformat() if t.created_at else None}
+
+
+async def _review_row(session: Any, unit: Any, user_id: str) -> Any:
+    if unit.kind == "turn":
+        stmt = select(TraceReviewModel).where(TraceReviewModel.trace_id == unit.trace_id,
+                                              TraceReviewModel.user_id == user_id)
+    else:
+        stmt = select(ConversationReviewModel).where(
+            ConversationReviewModel.user_id == user_id, ConversationReviewModel.source == unit.source,
+            ConversationReviewModel.conversation_id == unit.conversation_id)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+@router.get("/review/unit")
+async def review_unit(token: RequireSuperuser, session: SessionDep, id: str = Query(max_length=120)) -> dict[str, Any]:
+    """One conversation (or stand-alone turn) of the caller's, every turn in order, with its review."""
+    await _carry_over_turn_reviews(session, token.user_id)
+    loaded = await _load_unit(session, id, token.user_id)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    unit, turns = loaded
+    return {"id": unit.id, "kind": unit.kind, "source": unit.source, "conversation_id": unit.conversation_id,
+            "turns": turns, "review": _review_out(await _review_row(session, unit, token.user_id))}
+
+
+@router.put("/review/unit")
+async def save_review(payload: ReviewIn, token: RequireSuperuser, session: SessionDep,
+                      id: str = Query(max_length=120)) -> dict[str, Any]:
+    """Save, replace or (when everything is empty) remove the caller's review of one of their units."""
+    loaded = await _load_unit(session, id, token.user_id)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    unit, turns = loaded
+    if payload.first_bad_trace_id and payload.first_bad_trace_id not in {t["trace_id"] for t in turns}:
+        raise HTTPException(status_code=422, detail="That turn is not part of this conversation")
+    row = await _review_row(session, unit, token.user_id)
     if payload.empty:
         if row is not None:
             await session.delete(row)
         await session.commit()
         return {"review": None}
     if row is None:
-        row = TraceReviewModel(id=str(uuid.uuid4()), trace_id=trace_id, user_id=token.user_id)
+        if unit.kind == "turn":
+            row = TraceReviewModel(id=str(uuid.uuid4()), trace_id=unit.trace_id, user_id=token.user_id)
+        else:
+            row = ConversationReviewModel(id=str(uuid.uuid4()), user_id=token.user_id, source=unit.source,
+                                          conversation_id=unit.conversation_id)
         session.add(row)
     row.passed, row.note, row.failure_modes = payload.passed, payload.note, payload.failure_modes
+    if unit.kind == "conversation":
+        row.first_bad_trace_id = payload.first_bad_trace_id
     await session.commit()
     await session.refresh(row)
     return {"review": _review_out(row)}
@@ -528,7 +670,7 @@ async def rename_failure_mode(payload: ModeRename, token: RequireSuperuser, sess
     if not old or not new:
         raise HTTPException(status_code=422, detail="A failure mode needs a name")
     changed = 0
-    for row in (await _own_reviews(session, token.user_id)).values():
+    for row in (await _reviews_by_unit(session, token.user_id)).values():
         if old in (row.failure_modes or []):
             row.failure_modes = rename_mode(row.failure_modes, old, new)
             changed += 1
