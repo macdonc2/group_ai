@@ -14,26 +14,18 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
   
   const { login, bootstrap, isLoading, error, clearError } = useAuthStore();
 
-  // Check if bootstrap is needed (no users exist)
+  // Ask the API whether first-time setup is needed. This only reads: it must
+  // never create an account. If the answer can't be had, show sign-in.
   useEffect(() => {
     const checkBootstrapNeeded = async () => {
       try {
-        // Try to access a protected endpoint - if it returns 401 without
-        // any users, we need bootstrap. We'll use a simple heuristic:
-        // try bootstrap endpoint to see if it's available
-        const response = await fetch('/api/v1/auth/bootstrap', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'test@test.com', password: 'testtest' }),
-        });
-        
-        // If we get a 400 "users already exist", no bootstrap needed
-        if (response.status === 400) {
+        const response = await fetch('/api/v1/auth/bootstrap/status');
+        if (!response.ok) {
           setIsBootstrap(false);
-        } else {
-          // Otherwise, bootstrap might be available
-          setIsBootstrap(true);
+          return;
         }
+        const data: { needed?: boolean } = await response.json();
+        setIsBootstrap(data.needed === true);
       } catch {
         setIsBootstrap(false);
       } finally {
