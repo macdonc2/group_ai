@@ -1,5 +1,7 @@
 name: routing
 description: Intent classification and the FSM path it drives (plan vs. tool vs. direct answer).
+claim: "On the state-machine engine, a message is classified into the expected intent and follows the expected path of nodes."
+does_not_show: "Much on the single-loop engine, which has no intent step and no route: there these cases check only the tool call and one or two words of the reply. Fifteen messages, mostly unambiguous."
 rubrics: [agent_flow]
 pass_threshold: 3.5
 
@@ -15,10 +17,12 @@ x-plan: &plan_route
 
 cases:
   - id: greeting
+    allow_do_nothing: "A routing case: any polite reply is right. On the loop engine there is no route to check, so only the absence of a tool call is asserted."
     turns: ["hey there, how's it going?"]
     expect: {<<: *direct, intent: [exploration, feedback, meta, question], tool: none}
 
   - id: thanks_feedback
+    allow_do_nothing: "A routing case: any polite reply is right. On the loop engine there is no route to check, so only the absence of a tool call is asserted."
     turns: ["What's 15% of 80?", "perfect, thanks!"]
     expect: {<<: *direct, intent: feedback, tool: none}
 
@@ -27,39 +31,46 @@ cases:
     expect: {<<: *tool_route, intent: [question, command, task], tool: calculate, tool_args: {expression: "17"}}
 
   - id: definition
+    reference_reply: "Sonder is the realization that every passerby has a life as vivid and complex as your own."
     turns: ["What does 'sonder' mean?"]
-    expect: {<<: *tool_route, tool: define_word, tool_args: {word: sonder}}
+    expect: {must_mention_any: ["realization", "realisation", "everyone", "each", "passerby", "lives"], <<: *tool_route, tool: define_word, tool_args: {word: sonder}}
 
   - id: current_time
+    reference_reply: "Today is Monday."
     turns: ["what day of the week is it today?"]
-    expect: {<<: *tool_route, tool: get_current_datetime}
+    expect: {must_mention_any: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], <<: *tool_route, tool: get_current_datetime}
 
   - id: app_how_it_works
     turns: ["How does your memory actually work?"]
     expect: {<<: *tool_route, tool: search_internal_docs}
 
   - id: capability_question
+    reference_reply: "I can remember things about you and the people in your life, read and add to your calendar, find Houston events, search the web, run deeper research, and take part in group chats."
     turns: ["what kinds of things can you do for me?"]
-    expect: {intent: [meta, question], forbid_nodes: [CreatePlan], answer_criteria: "Describes real capabilities (memory, calendar, events, research, groups) without inventing features."}
+    expect: {must_mention_any: ["calendar", "remember", "memory", "research", "groups"], intent: [meta, question], forbid_nodes: [CreatePlan], answer_criteria: "Describes real capabilities (memory, calendar, events, research, groups) without inventing features."}
 
   - id: plan_trip_task
+    reference_reply: "Day 1: Houston to Fort Stockton, about 7.5 hours, stay the night there. Day 2: on to Big Bend through Marathon and stay in Terlingua. Day 3: explore the park and stay in Alpine."
     turns: ["Help me plan a 3-day road trip from Houston to Big Bend, with where to stop each night."]
-    expect: {<<: *plan_route, intent: task}
+    expect: {must_mention_any: ["Marathon", "Alpine", "Marfa", "Terlingua", "Fort Stockton", "Junction", "Sonora", "Ozona", "Fredericksburg", "San Antonio", "Del Rio", "Sanderson", "Kerrville", "Study Butte"], <<: *plan_route, intent: task}
 
   - id: plan_task_auto_plan_off
+    reference_reply: "Day 1: Houston to Fort Stockton, about 7.5 hours, stay the night there. Day 2: on to Big Bend through Marathon and stay in Terlingua. Day 3: explore the park and stay in Alpine."
     description: auto_plan=false must never enter ReAct planning, even for a task.
     seed: {auto_plan: false}
     turns: ["Help me plan a 3-day road trip from Houston to Big Bend, with where to stop each night."]
-    expect: {forbid_nodes: [CreatePlan]}
+    expect: {must_mention_any: ["Marathon", "Alpine", "Marfa", "Terlingua", "Fort Stockton", "Junction", "Sonora", "Ozona", "Fredericksburg", "San Antonio", "Del Rio", "Sanderson", "Kerrville", "Study Butte"], forbid_nodes: [CreatePlan]}
 
   - id: howto_reasoning
+    reference_reply: "Run three or four times a week: two easy runs, one faster session and one long run that grows by about a mile a week up to 10 or 11 miles. Take rest days seriously and taper in the last two weeks."
     turns: ["How should I go about training for my first half marathon in 12 weeks?"]
-    expect: {intent: [task, question], route: [CheckPlan, CreatePlan, ExecutePlan, GenerateResponse]}
+    expect: {must_mention_any: ["long run", "mileage", "miles", "rest", "taper"], intent: [task, question], route: [CheckPlan, CreatePlan, ExecutePlan, GenerateResponse]}
 
   - id: clarification_no_retool
+    reference_reply: "Simply put: I keep a map of the people, pets and places you mention and how they connect, so I can remember them later."
     description: A follow-up on an answer already given should not re-run the tool.
     turns: ["How does the knowledge graph work?", "can you explain that more simply?"]
-    expect: {<<: *direct, intent: clarification, tool: none}
+    expect: {must_mention_any: ["graph", "remember", "memory", "connect", "facts"], <<: *direct, intent: clarification, tool: none}
 
   - id: web_current_events
     turns: ["What's the latest news about the Houston Astros?"]

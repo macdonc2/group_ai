@@ -173,6 +173,11 @@ function CompareCard({ runId }: { runId: string }) {
       </select>
       {cmp && (
         <div className="mt-3 space-y-2">
+          {cmp.provenance && cmp.provenance.comparable !== true && (
+            <div className="rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-2 text-xs text-amber-900 dark:text-amber-200">
+              {cmp.provenance.note}
+            </div>
+          )}
           {cmp.paired && cmp.paired.verdict !== 'no_shared_cases' && cmp.paired.interval && (
             <div className="rounded border border-slate-200 dark:border-slate-700 p-2 text-xs">
               <div className={cn('font-semibold', cmp.paired.verdict === 'better' && 'text-emerald-700 dark:text-emerald-400', cmp.paired.verdict === 'worse' && 'text-red-700 dark:text-red-400')}>
