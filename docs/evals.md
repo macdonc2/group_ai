@@ -62,7 +62,8 @@ Contents:
 | Failure analysis | `evals/failure_analysis.py` |
 | Intervals, consistency, paired comparison | `evals/stats.py` |
 | Human labels and grader calibration | `evals/calibration.py`, table `eval_human_labels` |
-| Trace review (error analysis) | `evals/trace_review.py`, table `trace_reviews` |
+| Trace review (error analysis) | `evals/trace_review.py`, tables `conversation_reviews`, `trace_reviews` |
+| Evaluators built from failure modes | `evals/search_grounding.py`, suite `failure_modes` |
 | Checking the graders themselves | `evals/grader_check.py`, `evals/reference_check.py` |
 | Run fingerprints and case history | `evals/provenance.py` |
 | CLI | `evals/__main__.py` (`python -m agent_system.evals`) |
@@ -590,6 +591,68 @@ judge, write a rubric for that one failure, pass or fail, and check it against l
 (*Checking the graders against a person*). A real failing turn can be frozen as a case in the
 incidents suite (*Incident regressions and frozen data*).
 
+## From a failure mode to an evaluator
+
+Reading conversations produced named failure modes. Each one that recurs gets an evaluator,
+chosen in this order: a check in code if the failure can be seen in the trace; a pass/fail
+model judge for that one failure if it cannot; nothing, if it is a reliability bug and not
+the agent's behaviour (those go to the bug list and the alerts).
+
+**What the first 49 reviewed conversations gave** (2026-11-30; 13 failed):
+
+| Failure family | Seen | Evaluator |
+|---|---|---|
+| The search query carries the model's own answer | 4 | Code check, `search_grounding` (below) |
+| A tool should have been called and was not (map, web search for a recent topic, recall, graph) | 5 | Cases with `expect.tool` in the `failure_modes` suite, where the right tool is unambiguous |
+| The reader could not say what went wrong | 2 | None yet |
+| Outage or backend bug | 2 | None: the alerts and the incidents suite cover these |
+
+**The search check** (`evals/search_grounding.py`). Asked for the calories in a small apple,
+the agent searched for "USDA small raw apple with skin 149 g 77 calories". The answer was in
+the query, so the search confirms what the model already believed and a stale belief is
+never corrected. The check: every number of two or more digits in a `web_search` query must
+appear in something the model was given, meaning the person's messages, earlier replies,
+results of earlier tool calls, retrieved memories or the recorded prompt. A follow-up search
+that reuses an address found by the first search passes.
+
+| Choice | Why | Cost |
+|---|---|---|
+| Numbers fail the check; names are only listed as suspects | A number the model was not given is an answer or a guess at one. A capitalised word is a weak signal: a city or a source is often a fair addition | A remembered business name in a query ("Kettle Kolache") is not caught unless a number comes with it |
+| Plain string matching, no model | Same verdict every run, free, and it can run over every stored conversation | A tool result is recorded up to a few thousand characters, so a number found past the cut looks ungrounded |
+| It flags where a specific came from, not whether it is true | A correct guess still biases the search | A reader may pass a conversation the check flags, and both are right by their own rule |
+
+**Checked against the reader's own labels.** The check runs over every reviewed
+conversation and the Review summary shows how it lines up with a chosen failure mode
+(`GET /review/checks?mode=`). On the 11 reviewed conversations that searched the web, 4 were
+labelled with the failure: the check flagged all 4 and 1 of the other 7.
+
+That figure flatters the check, for three reasons, and should not be quoted as its accuracy:
+
+1. **The check was written after reading these same conversations.** It is a fit, not a test.
+   The figure that counts is its record on conversations reviewed afterwards.
+2. **Four positives.** One conversation either way moves the rate by 25 points.
+3. **In 2 of the 4, it flagged a different query from the one the reader objected to.** The
+   reader's complaint was a remembered business name; the check fired on a street number in a
+   later query of the same conversation. Counted by query, it catches the pattern in 2 of 4.
+
+The one "false alarm" was a search for a coffee shop by a street number nobody had given, in a
+conversation the reader passed: the same behaviour, judged acceptable that time.
+
+**Where it runs.**
+- In the Review screen, on every conversation: a flag in the queue and a note beside the turn.
+- As a scorer: a case with `expect.search_grounded: true` fails if any search query in any
+  turn carries an ungrounded number (tag `ungrounded_search`).
+- In the `failure_modes` suite: five cases, each a rewritten version of a request where a
+  failure was seen, with the web replaced by a made-up page so the right answer exists only
+  there. Not yet run against the live agent.
+
+**Keeping a failure as a case.** A failed conversation in Review has *Draft a regression
+case*: YAML with the turns up to the first one that went wrong, the reader's note and failure
+modes, the tools that ran, the engine, and `search_grounded` when the search check fired.
+What only the reader knows is left as TODO lines: the check that says what "wrong" was.
+Nothing is saved by the app. The repository is public and the draft is a real conversation,
+so it must be rewritten before it is committed; the cases in `failure_modes` were.
+
 ## Evaluating real conversations
 
 Under **Evals → Conversations**, tick any of your conversations (up to 50) and press **Evaluate**. You can also send `POST /api/v1/evals/runs` with `conversation_ids`.
@@ -808,6 +871,8 @@ All endpoints are under `/api/v1/evals` and require a superuser.
 | GET | `/review/queue?show=&source=&mode=&order=` | The caller's conversations (and stand-alone turns) to read, with any saved review. `order=random` is a fixed shuffle |
 | GET | `/review/unit?id=` | One conversation or stand-alone turn of the caller's: every turn in order with its trace, and the review |
 | PUT | `/review/unit?id=` | Save a review: `{passed: true|false|null, note, failure_modes, first_bad_trace_id}`; all empty removes it |
+| GET | `/review/unit/case?id=` | A draft eval case from a reviewed conversation, as YAML to copy and rewrite. Nothing is stored |
+| GET | `/review/checks?mode=` | How the search check lines up with the caller's labels for one failure mode |
 | GET | `/review/summary` | Verdict counts, failure modes by frequency, coverage by feature |
 | POST | `/review/modes/rename` | Rename a failure mode across the caller's reviews: `{old, new}`; an existing name merges |
 | GET | `/graph` | Static FSM topology used by the tree |

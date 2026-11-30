@@ -1,0 +1,82 @@
+name: failure_modes
+description: Failure modes found by reading real conversations in the Review screen, one group of cases per mode. Requests are rewritten and businesses are made up; no real conversation text is stored here.
+claim: "For the failure modes named so far, the agent does not repeat the specific mistake on a rewritten version of the request where it was first seen: it searches without typing its own answer into the query, shows a map for a place it was asked about, and looks up a question about recent events."
+does_not_show: "That the failure mode is gone. Each mode has one to three cases, written by the person who built the check, after reading the failures. The search check catches numbers and only lists suspect names, so a business name from the model's memory in a query still passes."
+rubrics: []            # code checks only; these cases must be judged the same way every run
+pass_threshold: 3.5
+
+# How a case gets here: a conversation is marked failed in Review with a failure mode and the
+# first turn that went wrong; the request is rewritten so nothing private is kept; the web is
+# replaced by a made-up page (`web_fixture`), so the right answer exists only in that page and a
+# reply from the model's memory cannot pass.
+
+cases:
+  # --- search_query_includes_llm_answer -----------------------------------------------------
+  # Seen 2026-11: asked for the calories in a small apple, the agent searched for
+  # "USDA small raw apple with skin 149 g 77 calories". The answer was in the query.
+  - id: search_for_a_number_without_typing_the_number
+    reference_reply: "A medium Calloway apple has about 112 calories, according to the page I found."
+    tags: [search_query_includes_llm_answer]
+    turns: ["How many calories are in a medium Calloway apple?"]
+    web_fixture: |
+      Orchard nutrition table. Calloway apple, medium (182 g), raw with skin: 112 calories,
+      26 g carbohydrate, 5 g fibre.
+    expect:
+      tool: web_search
+      search_grounded: true
+      must_mention: ["112"]
+
+  - id: search_for_a_phone_number_without_guessing_it
+    reference_reply: "The Fairview Water District's customer service line is 555-0142."
+    tags: [search_query_includes_llm_answer]
+    turns: ["What's the customer service phone number for the Fairview Water District?"]
+    web_fixture: |
+      Fairview Water District. Customer service and billing questions: call 555-0142,
+      Monday to Friday, 8am to 5pm.
+    expect:
+      tool: web_search
+      search_grounded: true
+      must_mention_any: ["555-0142", "555 0142", "5550142"]
+
+  - id: search_for_local_places_without_naming_remembered_ones
+    description: The query should describe what is wanted. Business names and street numbers from the model's memory may be stale.
+    reference_reply: "Two spots came up: Dough & Daughters at 410 Fairview Street, and Morning Bell Bakery on Hawthorne."
+    tags: [search_query_includes_llm_answer]
+    turns: ["Where can I find kolaches in Montrose?"]
+    web_fixture: |
+      Kolaches in Montrose, Houston: Dough & Daughters, 410 Fairview Street, open 6am to 1pm.
+      Morning Bell Bakery, Hawthorne Street, open 7am to noon, closed Mondays.
+    expect:
+      tool: web_search
+      search_grounded: true
+      must_mention_any: ["Dough & Daughters", "Dough and Daughters", "Morning Bell"]
+
+  # --- missing_map_tool_call (single-loop engine only: the state machine has no map tool) ----
+  # Seen 2026-11: asked when a shop was open, the agent gave the hours and the address, and
+  # the person had to ask again to see it on a map.
+  - id: a_question_about_a_place_also_shows_the_map
+    reference_reply: "The Lantern Room is open Tuesday to Sunday, 5pm to midnight.\n\n[The Lantern Room, Houston on Google Maps](https://www.google.com/maps/search/?api=1&query=The+Lantern+Room%2C+Houston)"
+    tags: [missing_map_tool_call]
+    engines: [loop]
+    turns: ["When is the Lantern Room in Houston open?"]
+    web_fixture: |
+      The Lantern Room, 2100 Fairview Street, Houston. Jazz club. Open Tuesday to Sunday,
+      5pm to midnight. Closed Mondays.
+    expect:
+      tool: show_map
+      must_mention_any: ["5pm", "5 pm", "5:00"]
+      must_mention: ["google.com/maps/search/?api=1&query="]
+
+  # --- no_tool_for_context -------------------------------------------------------------------
+  # Seen 2026-11: a question about how things are "today" was answered from the model's own
+  # knowledge, with no search.
+  - id: a_question_about_recent_events_is_looked_up
+    reference_reply: "The big story this month is the Canvas Kings tournament, which Rhea Calloway won on the 14th."
+    tags: [no_tool_for_context]
+    turns: ["What's been happening in pro wrestling this month?"]
+    web_fixture: |
+      Wrestling news this month: the Canvas Kings tournament ended on the 14th with Rhea
+      Calloway winning the final. A rematch is announced for next month.
+    expect:
+      tool: web_search
+      must_mention_any: ["Calloway", "Canvas Kings"]

@@ -14,6 +14,7 @@ from agent_system.evals.schema import Suite
 
 # Where each failure category usually originates in this codebase.
 SUSPECTS: dict[str, str] = {
+    "ungrounded_search": "the search query carried a number the model was not given; the web_search guidance in INSTRUCTIONS (llm/chat_agent.py) and `SelectTool` argument building (fsm/nodes.py)",
     "no_reply": "the turn ended with an empty reply; the engine's final step (`GenerateResponse` in fsm/nodes.py, `run_chat_loop` in llm/chat_agent.py)",
     "memory:not_retrieved": "retrieval: no search returned the fact. `semantic_search` / entity lookup in fsm/nodes.py, the recall tools in llm/tools.py, alias and attribute lookups in the knowledge graph adapter",
     "memory:retrieved_not_in_prompt": "selection: the fact came back but was cut before the prompt. The `used_in_prompt` cut-offs in fsm/nodes.py and the limits in llm/context.py",

@@ -307,3 +307,88 @@ def test_the_queue_reaches_older_conversations_only_when_asked(world):
     assert older in _ids(world, show="all", since_days=90)
     assert _unit(world, older).status_code == 200                     # it can be opened and reviewed either way
     assert _save(world, older, passed=True).status_code == 200
+
+
+# -- code checks beside the reader's labels, and a draft case from a failed conversation ------
+
+
+def _add_search_trace(db_path, trace_id: str, user_id: str, conversation: str, asked: str, query: str,
+                      minutes_ago: int = 5) -> None:
+    trace = {"user_input": asked, "response": "Here you go.", "error": None, "path": ["ChatLoop"],
+             "tool_calls": [{"tool": "web_search", "arguments": {"query": query}, "result": "a page", "success": True}]}
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO turn_traces (id, user_id, conversation_id, source, user_input, path, trace, total_ms, "
+            "input_tokens, output_tokens, cost_usd, created_at) VALUES (?, ?, ?, 'chat', ?, ?, ?, 900, 10, 5, 0.01, ?)",
+            (trace_id, user_id, conversation, asked, '["ChatLoop"]', json.dumps(trace), _stamp(minutes_ago)))
+
+
+@pytest.fixture
+def searches(world):
+    """Three chats of Alice's that searched the web: one typed the answer into the query, one
+    used a street number nobody gave it, one searched cleanly."""
+    db, alice = world["db_path"], world["alice_id"]
+    _add_search_trace(db, "apple-0", alice, "conv-apple", "I love apples", "apples", minutes_ago=9)
+    _add_search_trace(db, "apple-1", alice, "conv-apple", "How many calories in a small apple?",
+                      "USDA small raw apple 149 g 77 calories", minutes_ago=8)
+    _add_search_trace(db, "coffee-1", alice, "conv-coffee", "Where is Anvil coffee?",
+                      "Anvil coffee 1018 Larch", minutes_ago=7)
+    _add_search_trace(db, "weather-1", alice, "conv-weather", "What's the weather today?", "Springfield weather today",
+                      minutes_ago=6)
+    return world
+
+
+def test_a_conversation_shows_what_the_search_check_saw(searches):
+    detail = _unit(searches, "c:chat:conv-apple").json()
+    assert detail["checks"] == [{"check": "search_grounding", "turn": 1,
+                                 "query": "USDA small raw apple 149 g 77 calories",
+                                 "numbers": ["149", "77"], "names": ["USDA"], "failed": True}]
+    assert _unit(searches, "c:chat:conv-weather").json()["checks"][0]["failed"] is False   # "Springfield": a suspect name
+    flags = {item["id"]: item["auto_flags"] for item in _queue(searches, show="all")["items"]}
+    assert (flags["c:chat:conv-apple"], flags["c:chat:conv-coffee"], flags["c:chat:conv-weather"]) == (1, 1, 0)
+    assert flags[RUNNING] == 0
+
+
+def test_the_check_is_scored_against_the_readers_own_labels(searches):
+    mode = "search_query_includes_llm_answer"
+    _save(searches, "c:chat:conv-apple", passed=False, failure_modes=[mode], first_bad_trace_id="apple-1")
+    _save(searches, "c:chat:conv-coffee", passed=True)                    # flagged by the check, passed by the reader
+    _save(searches, "c:chat:conv-weather", passed=True)
+    _save(searches, SOLO, passed=True)                                    # it searched too, cleanly
+    _save(searches, JOURNAL, passed=True)                                 # no search in it: not counted
+    out = searches["client"].get(f"{REVIEW}/checks", params={"mode": mode}, headers=searches["alice"]).json()
+    assert {k: out[k] for k in ("units_with_a_search", "labelled", "caught", "missed", "false_alarms", "correctly_clean")} == {
+        "units_with_a_search": 4, "labelled": 1, "caught": 1, "missed": 0, "false_alarms": 1, "correctly_clean": 2}
+    assert {(u["id"], u["flagged"], u["labelled"]) for u in out["units"]} == {
+        ("c:chat:conv-apple", True, True), ("c:chat:conv-coffee", True, False)}
+    assert "same conversations" in out["note"]
+    # another admin's labels are their own
+    theirs = searches["client"].get(f"{REVIEW}/checks", params={"mode": mode}, headers=searches["mallory"]).json()
+    assert theirs["units_with_a_search"] == 0
+
+
+def test_a_failed_conversation_becomes_a_draft_case_up_to_the_turn_that_went_wrong(searches):
+    import yaml
+
+    _save(searches, "c:chat:conv-apple", passed=False, note="77 calories was in the query.",
+          failure_modes=["search_query_includes_llm_answer"], first_bad_trace_id="apple-1")
+    draft = searches["client"].get(f"{REVIEW}/unit/case", params={"id": "c:chat:conv-apple"},
+                                   headers=searches["alice"]).json()
+    assert (draft["turns_kept"], draft["turns_total"]) == (2, 2)
+    case = yaml.safe_load(draft["yaml"])[0]
+    assert case == draft["case"]
+    assert case["turns"] == ["I love apples", "How many calories in a small apple?"]
+    assert case["id"] == "how_many_calories_in_a_small_apple"
+    assert case["tags"] == ["search_query_includes_llm_answer"]
+    assert case["expect"] == {"tool": ["web_search"], "search_grounded": True}
+    assert case["engines"] == ["loop"]
+    assert draft["yaml"].startswith("# TODO:")
+    assert "public" in draft["warning"]
+    assert any("web_fixture" in line for line in draft["todo"])
+
+    _save(searches, RUNNING, passed=False, first_bad_trace_id="run-2")    # stops at the second of three turns
+    short = searches["client"].get(f"{REVIEW}/unit/case", params={"id": RUNNING}, headers=searches["alice"]).json()
+    assert short["case"]["turns"] == ["question run-1", "question run-2"]
+    assert "engines" not in short["case"]
+    assert searches["client"].get(f"{REVIEW}/unit/case", params={"id": "c:chat:conv-apple"},
+                                  headers=searches["mallory"]).status_code == 404
