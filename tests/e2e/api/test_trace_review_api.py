@@ -281,3 +281,19 @@ def test_two_requests_carrying_reviews_over_at_once_do_not_fail(world, monkeypat
     assert (summary.json()["reviewed"], summary.json()["failed"]) == (1, 1)                # counted once
     assert _queue(world, show="all")["total"] == 5
     assert _unit(world, RUNNING).json()["review"]["failure_modes"] == ["wrong tool"]       # the saved review stands
+
+
+def test_a_partly_read_conversation_comes_over_as_note_only(world):
+    """Two of the three turns were reviewed and passed. The third was never read, so the
+    conversation is not passed: it carries the notes and waits for a verdict."""
+    _add_turn_review(world["db_path"], "run-1", world["alice_id"], True, "fine", [])
+    _add_turn_review(world["db_path"], "run-2", world["alice_id"], True, "", [])
+    _add_turn_review(world["db_path"], "solo-1", world["alice_id"], True, "good map", [])
+
+    partial = _unit(world, RUNNING).json()["review"]
+    assert partial["passed"] is None
+    assert "2 of 3 turns" in partial["note"]
+    assert partial["note"].endswith("fine")
+    assert _unit(world, SOLO).json()["review"]["passed"] is True          # its only turn was read
+    summary = world["client"].get(f"{REVIEW}/summary", headers=world["alice"]).json()
+    assert (summary["reviewed"], summary["passed"], summary["undecided"]) == (2, 1, 1)

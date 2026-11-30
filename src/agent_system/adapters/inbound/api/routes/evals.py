@@ -412,7 +412,8 @@ async def _carry_over_turn_reviews(session: Any, user_id: str) -> int:
 
     The first version of this screen reviewed one turn at a time. Those reviews are merged per
     conversation (`merge_turn_reviews`) and removed, unless the conversation already has a
-    review, in which case the turn reviews are left alone. Safe to run on every request.
+    review, in which case the turn reviews are left alone. A conversation read only in part
+    and never failed comes over without a verdict. Safe to run on every request.
     """
     from agent_system.evals.trace_review import SINGLE_TURN_SOURCES, merge_turn_reviews
 
@@ -425,6 +426,11 @@ async def _carry_over_turn_reviews(session: Any, user_id: str) -> int:
     if not rows:
         return 0
     have = await _reviewed_conversations(session, user_id)
+    # how many turns of each conversation could have been reviewed, to tell a full read from a partial one
+    traced = {(source, conversation_id): n for source, conversation_id, n in (await session.execute(
+        select(TurnTraceModel.source, TurnTraceModel.conversation_id, func.count())
+        .where(TurnTraceModel.user_id == user_id).group_by(TurnTraceModel.source, TurnTraceModel.conversation_id)
+    )).all()}
     grouped: dict[tuple[str, str], list[tuple[Any, Any]]] = {}
     for review, trace in rows:
         grouped.setdefault((trace.source, trace.conversation_id), []).append((review, trace))
@@ -433,7 +439,8 @@ async def _carry_over_turn_reviews(session: Any, user_id: str) -> int:
         if (source, conversation_id) in have:
             continue
         merged = merge_turn_reviews([{"trace_id": t.id, "passed": r.passed, "note": r.note,
-                                      "failure_modes": r.failure_modes} for r, t in pairs])
+                                      "failure_modes": r.failure_modes} for r, t in pairs],
+                                    traced_turns=traced.get((source, conversation_id)))
         session.add(ConversationReviewModel(
             id=str(uuid.uuid4()), user_id=user_id, source=source, conversation_id=conversation_id,
             created_at=min(r.created_at for r, _ in pairs), **merged))

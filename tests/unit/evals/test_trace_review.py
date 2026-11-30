@@ -128,3 +128,24 @@ def test_merging_without_a_failure_passes_or_stays_undecided() -> None:
     assert (passed["passed"], passed["failure_modes"], passed["first_bad_trace_id"]) == (True, [], None)
     noted = merge_turn_reviews([{"trace_id": "t1", "passed": None, "note": "hm", "failure_modes": ["odd"]}])
     assert (noted["passed"], noted["failure_modes"]) == (None, ["odd"])
+
+
+def test_a_conversation_read_in_part_carries_over_without_a_verdict() -> None:
+    from agent_system.evals.trace_review import merge_turn_reviews
+
+    two_of_five = [{"trace_id": "t1", "passed": True, "note": "fine", "failure_modes": []},
+                   {"trace_id": "t3", "passed": True, "note": "", "failure_modes": []}]
+    partial = merge_turn_reviews(two_of_five, traced_turns=5)
+    assert partial["passed"] is None
+    assert partial["note"].startswith("Carried over from single-turn reviews of 2 of 5 turns")
+    assert partial["note"].endswith("fine")
+    assert merge_turn_reviews(two_of_five, traced_turns=2)["passed"] is True       # every turn was read
+    assert merge_turn_reviews(two_of_five, traced_turns=2)["note"] == "fine"
+
+
+def test_one_failed_turn_fails_the_conversation_however_little_was_read() -> None:
+    from agent_system.evals.trace_review import merge_turn_reviews
+
+    merged = merge_turn_reviews([{"trace_id": "t4", "passed": False, "note": "wrong", "failure_modes": ["wrong tool"]}],
+                                traced_turns=9)
+    assert (merged["passed"], merged["first_bad_trace_id"], merged["note"]) == (False, "t4", "wrong")

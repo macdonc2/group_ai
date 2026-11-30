@@ -738,7 +738,7 @@ These are new tables, created by `create_all` at startup; the project has no mig
 | `eval_runs` | `suite`, `status`, `judge`, `git_sha`, `config` (including `origin`: `api` or `cli`), `summary`, `failure_analysis_md`, `error` |
 | `eval_human_labels` | A person's pass/fail on a case result, per rubric or `overall`, with a note. Removed with the run's results. |
 | `conversation_reviews` | A person's reading of one whole conversation of theirs: `passed` (or null for a note only), `note`, `failure_modes`, `first_bad_trace_id`. One per conversation and reader. |
-| `trace_reviews` | The same for a stand-alone turn (recipe pitch, graph question). Reviews of single turns inside conversations, saved by the first version of the screen, are merged into `conversation_reviews` the next time their owner opens Review. |
+| `trace_reviews` | The same for a stand-alone turn (recipe pitch, graph question). Reviews of single turns inside conversations, saved by the first version of the screen, are merged into `conversation_reviews` the next time their owner opens Review: a failed turn fails the conversation; a conversation with no failure passes only if every traced turn was reviewed, and otherwise comes over with its notes and no verdict. |
 | `eval_case_results` | Per case and repeat: `passed`, `failure_tags`, `case`, `scores`, `judgements`, `turns` (with traces), `total_ms`, `cost_usd`, `judge_cost_usd`, `error`. For entity cases the graph snapshot is stored under `judgements._snapshot`. |
 
 At startup, runs still marked `running` are set to `interrupted` if they were started from the API or are more than 12 hours old. CLI runs may be alive in another process, so newer ones are left alone.

@@ -77,16 +77,30 @@ def parse_unit(unit_id: str) -> Unit | None:
     return None
 
 
-def merge_turn_reviews(reviews: Sequence[dict[str, Any]]) -> dict[str, Any]:
+def merge_turn_reviews(reviews: Sequence[dict[str, Any]], traced_turns: int | None = None) -> dict[str, Any]:
     """One conversation review from reviews made turn by turn (the first version of this screen
-    reviewed single turns). `reviews` are in turn order, each `{trace_id, passed, note, failure_modes}`.
+    reviewed single turns). `reviews` are in turn order, each `{trace_id, passed, note, failure_modes}`;
+    `traced_turns` is how many turns of the conversation could have been reviewed.
 
-    Any failed turn fails the conversation and the earliest one is marked; with no failure, any
-    pass passes it; notes are kept in order and failure modes are pooled.
+    - Any failed turn fails the conversation, and the earliest one is marked. One bad turn is
+      enough, however many turns were read.
+    - With no failure, it passes only if every traced turn was reviewed and at least one was
+      passed. A conversation read in part carries its notes over with **no verdict**: the turns
+      nobody read could hold a failure, and "passed" would claim they do not. The note says how
+      many turns were read, and the conversation shows as note-only until it is read whole.
+    - Notes are kept in order and failure modes are pooled.
     """
     failed = [r for r in reviews if r.get("passed") is False]
-    passed: bool | None = False if failed else (True if any(r.get("passed") is True for r in reviews) else None)
+    partial = traced_turns is not None and len(reviews) < traced_turns
+    passed: bool | None = None
+    if failed:
+        passed = False
+    elif not partial and any(r.get("passed") is True for r in reviews):
+        passed = True
     notes = [str(r.get("note") or "").strip() for r in reviews]
+    if partial and not failed:
+        notes.insert(0, f"Carried over from single-turn reviews of {len(reviews)} of {traced_turns} turns, none "
+                        "failed. No verdict yet: read the whole conversation.")
     return {
         "passed": passed,
         "note": "\n\n".join(n for n in notes if n)[:MAX_NOTE_CHARS],
