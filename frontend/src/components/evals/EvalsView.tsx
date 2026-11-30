@@ -3,6 +3,7 @@ import { ListChecks, Loader2, MessageSquare } from 'lucide-react';
 import { useEvalStore } from '../../stores/evalStore';
 import { CaseDetail } from './CaseDetail';
 import { EvalRunView } from './EvalRunView';
+import { ReviewView } from './ReviewView';
 import { TraceViewer } from './TraceViewer';
 
 export function EvalsView() {
@@ -11,6 +12,8 @@ export function EvalsView() {
   useEffect(() => {
     loadIndex();
   }, [loadIndex]);
+
+  if (mode === 'review') return <ReviewView />;
 
   if (mode === 'conversations') {
     if (selectedConversationId && conversationTraces.length === 0) {

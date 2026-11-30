@@ -6,10 +6,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import desc, func, select
 
 from agent_system.adapters.inbound.api.auth import RequireSuperuser
@@ -18,6 +19,7 @@ from agent_system.adapters.outbound.persistence import (
     EvalCaseResultModel,
     EvalHumanLabelModel,
     EvalRunModel,
+    TraceReviewModel,
     TurnTraceModel,
 )
 
@@ -335,3 +337,186 @@ async def get_trace(trace_id: str, token: RequireSuperuser, session: SessionDep)
     if not t or t.user_id != token.user_id:
         raise HTTPException(status_code=404, detail="Trace not found")
     return {"id": t.id, "conversation_id": t.conversation_id, "trace": t.trace}
+
+
+# ---------------------------------------------------------------------------
+# Trace review: a person reads real turns and names what went wrong
+# (evals/trace_review.py). Own traces only; no model is involved.
+# ---------------------------------------------------------------------------
+
+
+class ReviewIn(BaseModel):
+    """`passed: null` with no note and no failure modes removes the review."""
+
+    passed: bool | None = None
+    note: str = Field(default="", max_length=4000)
+    failure_modes: list[str] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ReviewIn:
+        from agent_system.evals.trace_review import normalise_modes
+
+        self.note = self.note.strip()
+        self.failure_modes = normalise_modes(self.failure_modes)
+        if self.passed is True and self.failure_modes:
+            raise ValueError("a turn marked as passing cannot carry failure modes")
+        return self
+
+    @property
+    def empty(self) -> bool:
+        return self.passed is None and not self.note and not self.failure_modes
+
+
+class ModeRename(BaseModel):
+    old: str = Field(min_length=1, max_length=60)
+    new: str = Field(min_length=1, max_length=60)
+
+
+def _review_out(row: TraceReviewModel | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {"passed": row.passed, "note": row.note, "failure_modes": list(row.failure_modes or []),
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None}
+
+
+async def _own_reviews(session: Any, user_id: str) -> dict[str, TraceReviewModel]:
+    rows = (await session.execute(select(TraceReviewModel).where(TraceReviewModel.user_id == user_id))).scalars()
+    return {row.trace_id: row for row in rows}
+
+
+@router.get("/review/queue")
+async def review_queue(
+    token: RequireSuperuser,
+    session: SessionDep,
+    show: Literal["unreviewed", "reviewed", "failed", "all"] = "unreviewed",
+    source: str | None = Query(None, max_length=16),
+    mode: str | None = Query(None, max_length=60, description="Only reviews carrying this failure mode"),
+    order: Literal["recent", "random"] = "random",
+    since_days: int = Query(30, ge=1, le=365),
+    limit: int = Query(100, ge=1, le=200),
+) -> dict[str, Any]:
+    """The caller's own traced turns to read, with any review already saved.
+
+    `order=random` is a fixed shuffle (see `trace_review.shuffled`), so reading from the top
+    samples the whole window instead of the newest turns.
+    """
+    from agent_system.evals.trace_review import normalise_mode, shuffled
+
+    stmt = (select(TurnTraceModel.id, TurnTraceModel.source, TurnTraceModel.user_input, TurnTraceModel.total_ms,
+                   TurnTraceModel.cost_usd, TurnTraceModel.created_at)
+            .where(TurnTraceModel.user_id == token.user_id,
+                   TurnTraceModel.created_at >= datetime.utcnow() - timedelta(days=since_days))
+            .order_by(desc(TurnTraceModel.created_at)).limit(2000))
+    if source:
+        stmt = stmt.where(TurnTraceModel.source == source)
+    rows = (await session.execute(stmt)).all()
+    reviews = await _own_reviews(session, token.user_id)
+    wanted_mode = normalise_mode(mode) if mode else None
+
+    def keep(trace_id: str) -> bool:
+        review = reviews.get(trace_id)
+        if wanted_mode and (review is None or wanted_mode not in (review.failure_modes or [])):
+            return False
+        if show == "unreviewed":
+            return review is None
+        if show == "reviewed":
+            return review is not None
+        if show == "failed":
+            return review is not None and review.passed is False
+        return True
+
+    kept = [row for row in rows if keep(row.id)]
+    if order == "random":
+        by_id = {row.id: row for row in kept}
+        kept = [by_id[i] for i in shuffled(by_id)]
+    page = kept[:limit]
+    # The error and the tools called live in the trace JSON; read it only for the rows shown.
+    details = dict((await session.execute(
+        select(TurnTraceModel.id, TurnTraceModel.trace).where(TurnTraceModel.id.in_([row.id for row in page]))
+    )).all()) if page else {}
+
+    def item(row: Any) -> dict[str, Any]:
+        trace = details.get(row.id) or {}
+        return {
+            "id": row.id, "source": row.source, "user_input": (row.user_input or "")[:300],
+            "error": trace.get("error"), "tools": [call.get("tool") for call in trace.get("tool_calls") or []][:12],
+            "total_ms": row.total_ms, "cost_usd": row.cost_usd,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "review": _review_out(reviews.get(row.id)),
+        }
+
+    return {"total": len(kept), "window_traces": len(rows), "items": [item(row) for row in page]}
+
+
+@router.get("/review/summary")
+async def review_summary(token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
+    """Verdict counts, failure modes by frequency, and whether new ones are still turning up."""
+    from agent_system.evals.trace_review import Review, summarise
+
+    rows = (await session.execute(
+        select(TraceReviewModel, TurnTraceModel.source)
+        .join(TurnTraceModel, TurnTraceModel.id == TraceReviewModel.trace_id)
+        .where(TraceReviewModel.user_id == token.user_id)
+    )).all()
+    traces = dict((await session.execute(
+        select(TurnTraceModel.source, func.count()).where(TurnTraceModel.user_id == token.user_id)
+        .group_by(TurnTraceModel.source)
+    )).all())
+    return summarise(
+        [Review(passed=r.passed, modes=tuple(r.failure_modes or []), at=r.created_at, source=source)
+         for r, source in rows],
+        traces,
+    )
+
+
+@router.get("/review/traces/{trace_id}")
+async def review_trace(trace_id: str, token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
+    t = await session.get(TurnTraceModel, trace_id)
+    if not t or t.user_id != token.user_id:
+        raise HTTPException(status_code=404, detail="Trace not found")
+    review = (await session.execute(
+        select(TraceReviewModel).where(TraceReviewModel.trace_id == trace_id, TraceReviewModel.user_id == token.user_id)
+    )).scalar_one_or_none()
+    return {"id": t.id, "source": t.source, "conversation_id": t.conversation_id,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "trace": t.trace, "review": _review_out(review)}
+
+
+@router.put("/review/traces/{trace_id}")
+async def save_review(trace_id: str, payload: ReviewIn, token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
+    """Save, replace or (when everything is empty) remove the caller's review of one of their turns."""
+    t = await session.get(TurnTraceModel, trace_id)
+    if not t or t.user_id != token.user_id:
+        raise HTTPException(status_code=404, detail="Trace not found")
+    row = (await session.execute(
+        select(TraceReviewModel).where(TraceReviewModel.trace_id == trace_id, TraceReviewModel.user_id == token.user_id)
+    )).scalar_one_or_none()
+    if payload.empty:
+        if row is not None:
+            await session.delete(row)
+        await session.commit()
+        return {"review": None}
+    if row is None:
+        row = TraceReviewModel(id=str(uuid.uuid4()), trace_id=trace_id, user_id=token.user_id)
+        session.add(row)
+    row.passed, row.note, row.failure_modes = payload.passed, payload.note, payload.failure_modes
+    await session.commit()
+    await session.refresh(row)
+    return {"review": _review_out(row)}
+
+
+@router.post("/review/modes/rename")
+async def rename_failure_mode(payload: ModeRename, token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
+    """Rename a failure mode across the caller's reviews. Renaming onto an existing name merges them."""
+    from agent_system.evals.trace_review import normalise_mode, rename_mode
+
+    old, new = normalise_mode(payload.old), normalise_mode(payload.new)
+    if not old or not new:
+        raise HTTPException(status_code=422, detail="A failure mode needs a name")
+    changed = 0
+    for row in (await _own_reviews(session, token.user_id)).values():
+        if old in (row.failure_modes or []):
+            row.failure_modes = rename_mode(row.failure_modes, old, new)
+            changed += 1
+    await session.commit()
+    return {"old": old, "new": new, "changed": changed}
