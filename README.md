@@ -382,35 +382,32 @@ Endpoints: `GET /api/v1/calendar/status`, `POST /api/v1/calendar/connect`, `POST
 
 ### Evals & Tracing
 
-Every agent turn is traced, and an eval harness measures the agent's behaviour against known answers. Results live in the **Evals** tab, which is shown to superusers only. The full reference is [docs/evals.md](docs/evals.md).
+Every agent turn is traced, and an eval harness measures the agent's behaviour against known answers. Results live in the **Evals** tab, which is shown to superusers only. The full reference, with diagrams and worked examples, is [docs/evals.md](docs/evals.md); the working guide for fixing one thing and proving it is [docs/improvement-loop.md](docs/improvement-loop.md).
 
-- **Turn tracing.** Each turn records:
-  - every FSM node visit, with its latency;
-  - the named predicate behind each branch, with its inputs (e.g. `auto_plan ∧ (requires_planning ∨ (intent = task ∧ ¬direct_tool))`);
-  - memory retrieval hits with scores, and whether they reached the prompt;
-  - tool inputs and outputs;
-  - tokens and cost per LLM call, attributed to the node that made it.
+```mermaid
+flowchart LR
+    DS["Suite of cases<br/>YAML"] --> SEED["Throwaway user<br/>with known memories"]
+    SEED --> ENG["Real chat engine<br/>state machine or loop"]
+    ENG --> TR["Turn trace"]
+    TR --> SC["Code checks"]
+    TR --> JU["Rubric judges<br/>optional"]
+    SC --> RES[("Stored results")]
+    JU --> RES
+    RES --> TAB["Evals tab · CLI"]
+    REAL["Real conversations"] --> REV["Review:<br/>read, name failures"]
+    REV --> DS
+```
 
-  LLM usage is captured through pydantic-ai's OpenTelemetry instrumentation, so no call site changes. Chat turns are stored in `turn_traces`, and Deep Research jobs carry a per-stage usage rollup.
-- **Seeded evals.** Six suites with 81 cases in total: routing, tool selection, memory retrieval, entity resolution, end-to-end tasks, and Deep Research. Each case:
-  - seeds a throwaway user with known people, pets, places, preferences and backdated messages;
-  - plays its turns through the real FSM;
-  - removes the user afterwards.
-- **Scoring.**
-  - Deterministic checks: intent, route, tool and arguments, recall@k and MRR of facts that must be recalled, entity resolution (missing, duplicate or spurious), required and forbidden phrases, latency.
-  - Plus 1–5 **rubric judges**: `memory_retrieval`, `agent_flow`, `task_completion`, `research_sources` and `synthesis_groundedness`.
-  - The judge can be OpenAI, **Jev** (any OpenAI-compatible endpoint), or both, in which case the run reports inter-judge agreement and weighted κ.
-  - Each run ends with a written failure analysis grouped by failure type.
-- **Real conversations.** Tick any of your conversations and press **Evaluate** to judge them on flow, task completion and grounded memory use. Conversations from before tracing are judged on their transcript.
-- **Predicate tree.** Each turn is drawn over the FSM:
-  - node visits in order, with timings and tokens;
-  - edges labelled with the predicate that fired;
-  - untaken branches as grey leaves, and nodes the case expected but never reached in red.
+- **Turn tracing.** Each turn records its path through the engine, the named predicate behind each state-machine branch, memory lookups with scores and whether they reached the prompt, tool inputs and outputs, and tokens and cost per model call. On the loop engine it also records the readable steps shown in the chat's Workflow Trace panel. Model usage is captured through pydantic-ai's OpenTelemetry instrumentation, so no call site changes. Chat turns are stored in `turn_traces`.
+- **Seeded evals.** Ten suites, 110 cases: routing, tool selection, memory retrieval, entity resolution, end-to-end tasks, production incidents (a hard gate), tool failures on purpose, prompt injection, failure modes found in review, and Deep Research. Each case seeds a throwaway user with known memories, plays its turns through the real engine (`CHAT_ENGINE=fsm` or `loop`), and removes the user afterwards. Web pages, events and calendar entries can be frozen so a case gives the same answer every day.
+- **Scoring in two layers.** Code checks first (tool and arguments, recall of facts, required and forbidden phrases, graph state, budgets for model and tool calls). Rubric judges second, for what code cannot read. The judge can be OpenAI, **Jev** (any OpenAI-compatible endpoint), or both, in which case the run reports how often they agree.
+- **Numbers with their uncertainty.** Every pass rate carries a 95% interval. With repeats, the run reports the share of cases that passed every time. Two runs are compared case by case, and called better or worse only when the evidence is clear.
+- **Checks on the graders.** `python -m agent_system.evals grader-check` (no model) requires every case to fail a reply that does no work and to accept a hand-written correct one. Judges can be scored against your own pass/fail labels. Each run stores a fingerprint of its cases and scoring, so a changed rulebook is not read as a changed agent.
+- **Real conversations.** Read them in **Review**, mark the first turn that went wrong and name the failure; the counts decide which check to build next. Or tick conversations and press **Evaluate** to have them judged with rubrics.
+- **Guards.** A live run stops at a spend cap (`EVAL_MAX_COST_USD`, default $5) and when the model stops answering.
+- **Latency and cost.** p50/p95 per node and per turn. Costs come from `MODEL_PRICING_JSON`, then `genai-prices`, then a built-in list; calls to unpriced models are flagged and totals labelled lower bounds.
 
-  Click a node to see its prompts, retrievals and tool I/O.
-- **Latency and cost.** p50/p95 per node and per turn. Costs come from `genai-prices` or `MODEL_PRICING_JSON`; calls to unpriced models are flagged and totals labelled lower bounds.
-
-Run with `make eval`, `make eval-suite SUITE=memory_retrieval JUDGE=both`, `python -m agent_system.evals run …`, or from the tab. Endpoints are under `/api/v1/evals`.
+Run with `python -m agent_system.evals run --suite <name>`, `make eval-suite SUITE=memory_retrieval JUDGE=both`, or from the tab. Live runs call the model and cost money; `list` and `grader-check` are free. Endpoints are under `/api/v1/evals`.
 
 ### Observability & Security
 
@@ -1131,7 +1128,8 @@ Two sets of docs ship with this repository:
 - **[docs/graph-explorer.md](docs/graph-explorer.md)** covers the graph explorer and its agent: architecture, tools, design decisions, evals and API.
 - **[docs/context.md](docs/context.md)** covers validated context: the `Passage` model, the rules applied in code before text reaches a prompt, what is covered so far, and the check of a reply's links.
 - **[docs/journal.md](docs/journal.md)** covers the journal: storage, how entries reach memory, the journal agent, calendar suggestions, access control and known limits.
-- **[docs/evals.md](docs/evals.md)** is the reference for the eval harness and turn tracing: suites, scorers, rubrics, judges, the Evals tab and the predicate tree, configuration and API.
+- **[docs/evals.md](docs/evals.md)** is the reference for the eval harness and turn tracing: architecture diagrams, design trade-offs, suites, scorers, rubrics, judges, statistics, grader checks, the Evals tab, configuration, storage and API, with worked examples.
+- **[docs/improvement-loop.md](docs/improvement-loop.md)** is the working guide: read real conversations, name a failure, build its check, fix one thing and measure it.
 - **`src/agent_system/docs/`** is written for people using the app, and it is also loaded into the agent itself. `search_internal_docs` serves it, and the response agents route questions like "what tools do you have" or "how do I connect my calendar" to that tool, so the agent answers from these files. Anything shipped but missing there is a feature the agent will not know it has.
 
 ---
@@ -1477,9 +1475,11 @@ pytest --cov=agent_system --cov-report=term-missing
 Unit tests check code; evals check the agent's behaviour against real models. See [Evals & Tracing](#evals--tracing) and [docs/evals.md](docs/evals.md).
 
 ```bash
-make eval-suite SUITE=memory_retrieval JUDGE=both            # live models, seeded users
-python -m agent_system.evals run --suite routing --fail-under 0.8   # CI-style gate
-pytest tests/unit/evals                                       # scorers, rubrics, judges, trace math
+python -m agent_system.evals list                             # suites, case counts, what each one claims (free)
+python -m agent_system.evals grader-check                     # checks the cases themselves (free, no model)
+make eval-suite SUITE=memory_retrieval JUDGE=both            # live models, seeded users (costs money)
+python -m agent_system.evals run --suite routing --fail-under 0.8   # exit 1 below 80%
+pytest tests/unit/evals                                       # scorers, rubrics, judges, statistics, trace math
 python -m agent_system.evals graph-qa --fail-under 0.9        # graph explorer agent on a synthetic graph (no DB or Neo4j)
 pytest tests/integration/test_eval_harness.py                 # whole harness on Neo4j + TestModel (Docker)
 ```
@@ -1498,7 +1498,7 @@ make lint       # Run linters
 make clean      # Clean build artifacts
 make neo4j      # Start Neo4j container
 make eval-list  # List eval suites and rubrics
-make eval       # Run all agent eval suites (JUDGE=openai|jev|both|none, REPEATS=n)
+make eval       # Run the six suites in EVAL_SUITES (JUDGE=openai|jev|both|none, REPEATS=n)
 make eval-suite SUITE=routing   # One suite, with the failure analysis printed
 make eval-graph # Graph explorer agent evals (REPEATS=n)
 ```
@@ -1532,9 +1532,11 @@ make eval-graph # Graph explorer agent evals (REPEATS=n)
 - Ask panel: questions answered from the graph, with matching nodes highlighted and the lookups shown
 
 ### Evals (superusers)
-- Start suite runs and see run history, scorecards, judge scores, node latency, cost and failure analyses
-- Compare a run against an earlier one to see regressions and fixes
+- Start suite runs and see run history, scorecards with intervals, judge scores, node latency, cost and failure analyses
+- Compare a run against an earlier one: a paired verdict, regressions and fixes, and whether the cases or scoring changed
 - Open any case or real conversation as a predicate tree over the FSM
+- Label case results pass or fail to check the judges against your own verdicts
+- Review your real conversations, name failure modes, and draft a regression case from a failed one
 - Tick real conversations and judge them in one run
 
 ### Settings

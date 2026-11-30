@@ -3,17 +3,18 @@
 The eval harness measures how the agent behaves. It covers:
 - routing, tool selection, memory retrieval and entity resolution;
 - end-to-end task completion;
+- behaviour when tools fail, and when web text tries to give orders;
+- production failures that must not come back;
 - Deep Research source quality and synthesis groundedness;
 - latency and cost for all of the above.
 
-It runs two ways: against **seeded synthetic users**, where the right answer is known, and against **your real conversations**, which are judged with rubrics only. Results, failure analyses and a predicate-tree view of every turn are in the **Evals** tab. The tab is visible to superusers only.
+It runs two ways: against **seeded synthetic users**, where the right answer is known, and against **your real conversations**, which are judged with rubrics or read by you in the Review screen. Results, failure analyses and a view of every turn are in the **Evals** tab. The tab is visible to superusers only.
 
-Memory also shapes routing. Before the router picks a tool, it's shown the user's own most relevant statements from other conversations (the `intent_memory` retrieval in the trace), so standing instructions such as "use my full name for patent searches" reach it. The assistant's own past replies are deliberately excluded, so an earlier wrong answer can't steer the next one.
-
-**To work through a fix step by step, start with [improvement-loop.md](improvement-loop.md).** This page is the reference.
+**To work through a fix step by step, start with [improvement-loop.md](improvement-loop.md).** This page is the reference. If you have ten minutes, read [How it fits together](#how-it-fits-together) and [Design choices and trade-offs](#design-choices-and-trade-offs).
 
 Contents:
 - [How it fits together](#how-it-fits-together)
+- [Design choices and trade-offs](#design-choices-and-trade-offs)
 - [Turn tracing](#turn-tracing)
 - [Suites and cases](#suites-and-cases)
 - [Incident regressions and frozen data](#incident-regressions-and-frozen-data)
@@ -34,71 +35,301 @@ Contents:
 - [Storage](#storage)
 - [API](#api)
 - [Extending](#extending)
+- [Worked example: a new suite and a new evaluator](#worked-example-a-new-suite-and-a-new-evaluator)
 - [Operations and known issues](#operations-and-known-issues)
 - [Testing the harness](#testing-the-harness)
+- [Glossary](#glossary)
+
+Every example on this page is invented. The repository is public, so no example holds text from a real conversation.
 
 ---
 
 ## How it fits together
 
+A run takes a suite of cases, plays each one through the real chat engine as a throwaway user, grades what happened, and stores the result.
+
+```mermaid
+flowchart TD
+    subgraph Inputs
+        DS["Suite file<br/>evals/datasets/*.yaml"]
+        RC["Your real conversations<br/>messages + turn_traces"]
+    end
+
+    subgraph Run["One attempt at one case"]
+        SEED["Seed a throwaway user<br/>Neo4j + SQL · evals/seed.py"]
+        FIX["Fixtures and planned faults<br/>web, events, calendar, tool failures"]
+        ENG["Real chat engine<br/>state machine or tool loop"]
+        TR["TurnTrace per turn<br/>path, tool calls, retrievals, model calls, cost"]
+        SEED --> ENG
+        FIX --> ENG
+        ENG --> TR
+    end
+
+    subgraph Grade
+        SC["Code checks<br/>evals/scorers.py"]
+        JU["Model judges with rubrics<br/>evals/judges.py · optional"]
+    end
+
+    DS --> SEED
+    DS --> FIX
+    TR --> SC
+    TR --> JU
+    RC --> JU
+    SC --> RES[("eval_case_results<br/>one row per attempt")]
+    JU --> RES
+    RES --> SUM["Run summary · eval_runs<br/>pass rate, interval, consistency,<br/>gate, latency, cost"]
+    SUM --> FA["Failure analysis<br/>grouped by tag, written by a model"]
+    SUM --> OUT["Evals tab · CLI · API"]
+    FA --> OUT
+    RC --> REV["Review screen<br/>a person reads and names failures"]
+    REV --> OUT
 ```
-                ┌──────────────────── dataset suites (YAML) ─────────────────────┐
-                │                                                                │
-  seed synthetic user (Neo4j + SQL) ──► real FSM: run_agent_workflow ──► TurnTrace
-                                                                            │
-  your real conversations (messages + turn_traces) ─────────────────────────┤
-                                                                            ▼
-        deterministic scorers ◄── trace, reply, KG snapshot ──► rubric judges (OpenAI / Jev / both)
-                  │                                                         │
-                  └────────────────► eval_case_results ◄────────────────────┘
-                                             │
-                     eval_runs.summary + failure_analysis_md ──► Evals tab / CLI
+
+The same thing as a sequence, for one attempt at one case:
+
+```mermaid
+sequenceDiagram
+    participant R as Runner
+    participant DB as SQL + Neo4j
+    participant E as Chat engine
+    participant T as Tools
+    participant S as Scorers
+    participant J as Judges
+
+    R->>DB: seed user, people, pets, places, past messages
+    loop each turn in the case
+        R->>E: run_agent_workflow(text) with a new TurnTrace
+        E->>T: tool call (through run_tool)
+        Note over T: a fixture or a planned fault<br/>may answer instead of the real tool
+        T-->>E: result
+        E-->>R: reply + trace
+    end
+    R->>DB: read the knowledge graph (only if the case checks it)
+    R->>S: case, last trace, reply, graph snapshot
+    S-->>R: one Score per thing the case asserts
+    opt a judge is selected
+        R->>J: rubric + transcript, trace and seed as text
+        J-->>R: 1 to 5 per dimension, with a reason
+    end
+    R->>DB: delete the user (always, in a finally block)
+    R->>DB: store the attempt in eval_case_results
 ```
+
+Four things about this shape matter more than the rest:
+
+1. **The engine under test is the real one.** The runner calls `run_agent_workflow`, the same function a chat request calls. Nothing about the agent is mocked. Only the outside world can be replaced, and only at its edge (see [Incident regressions and frozen data](#incident-regressions-and-frozen-data)).
+2. **The trace is the evidence.** Scorers and judges do not watch the agent run. They read the `TurnTrace` it left behind, which is the same record a production turn stores. A check written for an eval can therefore run over real conversations too.
+3. **Grading is in two layers.** Code checks always run. Model judges are optional and add an opinion on what code cannot read.
+4. **Each attempt is stored as it lands.** A run that is interrupted keeps what it finished.
 
 | Piece | Where |
 |---|---|
 | Turn tracing | `adapters/outbound/telemetry/trace.py`, `fsm/workflow.py`, `fsm/state.py` |
+| The loop engine's readable steps | `adapters/outbound/telemetry/steps.py` |
 | Datasets | `src/agent_system/evals/datasets/*.yaml`, schema in `evals/schema.py` |
 | Seeding and teardown | `evals/seed.py` |
-| Runner (suites and conversations) | `evals/runner.py` |
+| Runner (suites and conversations), run guards | `evals/runner.py` |
+| Frozen web, events and calendar data | `evals/web_fixture.py`, `evals/world_fixture.py` |
+| Planned tool failures | `evals/tool_faults.py` |
 | Real-conversation loader | `evals/conversations.py` |
 | Deterministic scorers | `evals/scorers.py` |
 | Judges and rubrics | `evals/judges.py`, `evals/rubrics/*.md` |
 | Failure analysis | `evals/failure_analysis.py` |
 | Intervals, consistency, paired comparison | `evals/stats.py` |
+| Baseline carried in a file (for CI) | `evals/baseline_file.py` |
 | Human labels and grader calibration | `evals/calibration.py`, table `eval_human_labels` |
 | Trace review (error analysis) | `evals/trace_review.py`, tables `conversation_reviews`, `trace_reviews` |
 | Evaluators built from failure modes | `evals/search_grounding.py`, suite `failure_modes` |
 | Checking the graders themselves | `evals/grader_check.py`, `evals/reference_check.py` |
 | Run fingerprints and case history | `evals/provenance.py` |
+| Graph explorer evals (separate, see [graph-explorer.md](graph-explorer.md)) | `evals/graph_qa.py`, `evals/graph_fixtures/graph_qa.yaml` |
 | CLI | `evals/__main__.py` (`python -m agent_system.evals`) |
 | API | `adapters/inbound/api/routes/evals.py` (`/api/v1/evals`) |
 | Tables | `adapters/outbound/persistence/eval_models.py` |
 | UI | `frontend/src/components/evals/`, `frontend/src/stores/evalStore.ts` |
+| CI workflow for live runs | `.github/workflows/evals.yml`, described in [ci.md](ci.md#live-evals) |
+
+---
+
+## Design choices and trade-offs
+
+Each row is a decision the harness makes, the alternative it turned down, and what the decision costs. The linked section has the detail.
+
+| Decision | Why | What it costs |
+|---|---|---|
+| **Code checks first, a model judge second.** A case passes or fails on code checks whenever one can express the requirement ([Scoring](#scoring)). | A code check gives the same verdict every run, costs nothing, and can be read line by line. It can also run on every commit and over every stored conversation. | Code reads words, not meaning. `must_mention: ["750"]` passes a wrong reply that happens to contain 750. The checks are narrow on purpose and each suite says what it does not show. |
+| **A judge only where meaning matters**, and never in a hard gate ([Judges and rubrics](#judges-and-rubrics)). | "Was this plan usable" has no fixed wording. A rubric with anchors is the least bad way to score it. | A judge is a model: it costs money, varies between runs, and is unvalidated until compared with a person ([calibration](#checking-the-graders-against-a-person)). |
+| **A judge scores 1 to 5 on several dimensions**, then a threshold on the mean turns that into pass or fail. | The dimensions say *what* was weak, which a single pass/fail hides. | A mean can hide one bad dimension behind four good ones. A dimension at 2 or below is tagged for that reason. Pass/fail judges for one failure each are simpler to calibrate, and are the plan for new judges. |
+| **One attempt per case by default; repeats on request** ([Uncertainty](#uncertainty-intervals-consistency-paired-comparison)). | One attempt is the cheapest look. Repeats multiply the bill. | A case that passes two times in three looks fine two runs in three. Use `--repeats 3` before claiming something is fixed or reliable. |
+| **Every pass rate carries a 95% interval.** | 9 of 10 sounds like 90%. The interval (60% to 98%) says how little ten cases can tell you. | The interval is wide on small suites and people stop reading it. The remedy is more cases. |
+| **Runs are compared case by case, not by pass rate.** | Two runs of one suite share their cases. Asking "did the same cases get better or worse" removes the noise of which cases happen to be hard. | On a 10-case suite about six cases must move the same way before the verdict is "better" or "worse". Small real changes are reported as "no clear difference". Read the list of cases that changed. |
+| **Suites built from real failures are a hard gate, not a rate** ([incidents](#incident-regressions-and-frozen-data)). | One returning bug among five passes is 83%, which looks healthy. A gate fails on one. | A gate must be deterministic and stable, so it can only hold cases with frozen data and no judge. |
+| **The outside world is frozen at its edge.** Web pages, events and calendar entries can be replaced by fixtures. | A case about "today's events" must give the same answer every day it runs. | A fixture does not notice when the real service changes its format. |
+| **Synthetic users with known memories.** | A memory question can only be graded if the truth is known. Seeding it makes the truth part of the case. | A seeded user has about ten facts. Retrieval is never crowded the way it is in a real account. |
+| **Real conversations are judged without ground truth, or read by a person.** | They are the only source of failures nobody thought of. | No known answer, so only rubrics apply, and one person's reading is not a failure rate. |
+| **One set of cases for both chat engines**, with expectations translated for the loop ([Scoring](#how-expectations-are-translated-for-the-loop-engine)). | Two sets of cases would drift, and the engines could not be compared. | Checks that only exist on the state machine (`intent`, `route`) are skipped on the loop, so some cases assert little there. |
+| **The graders are tested like code** ([grader checks](#checking-the-graders-before-trusting-them)). | A case that an empty reply passes inflates the pass rate without measuring anything. | Each wording-checked case needs a hand-written reference reply. |
+| **Each run records what it was graded against** ([fingerprints](#run-fingerprints)). | Otherwise an edited case reads as a change in the agent. | A fingerprint does not cover the app's prompts or the model behind an alias. |
+| **Runs stop themselves** on a spend cap or a dead model ([guards](#guards-on-a-run)). | A run with no credits scores every case as a failure. Saved as a baseline, that poisons later comparisons. | A run can end slightly over the cap, because cases already started are allowed to finish. |
+
+**How to say it in one breath.** Trace everything; grade the trace in code where you can and with a calibrated judge where you cannot; treat every number as an estimate with an interval; compare runs on the cases they share; gate releases on real past failures; and test the graders before trusting what they say.
 
 ---
 
 ## Turn tracing
 
-Every agent turn records a `TurnTrace`, whether it comes from a chat, a group chat, the journal's side conversation or an eval. `run_agent_workflow` drives the graph with `agent_workflow.iter(...)`. That lets it open a timed span for each node visit and bind the trace and the current node to context variables.
+Every agent turn records a `TurnTrace`, whether it comes from a chat, a group chat, the journal's side conversation, a recipe pitch, a graph question or an eval. The trace is the one record that the chat panel, the Evals tab, the scorers, the judges and the alerts all read.
+
+### What a trace holds
+
+```mermaid
+classDiagram
+    class TurnTrace {
+        user_input
+        response
+        error, error_cause
+        total_ms
+        path
+        usage, judge_usage
+        context
+    }
+    class NodeSpan {
+        node, seq
+        start_ms, end_ms, duration_ms
+        input_tokens, output_tokens
+        llm_ms, cost_usd
+    }
+    class Decision {
+        node, predicate
+        result, next
+        inputs
+    }
+    class Retrieval {
+        source, query, params
+        hits: name, content, score, used_in_prompt
+    }
+    class ToolCall {
+        tool, arguments
+        result, success
+        duration_ms
+    }
+    class LLMCall {
+        node, agent, model
+        input, output, cached tokens
+        duration_ms, cost_usd
+        input_preview, output_preview
+        role: system or judge
+    }
+    class EmbeddingCall {
+        model, tokens
+        duration_ms, cost_usd
+    }
+    class Step {
+        id, kind, status
+        t_ms, duration_ms
+        loop engine only
+    }
+    class Event {
+        type, node, message, data
+    }
+    TurnTrace "1" --> "*" NodeSpan : spans
+    TurnTrace "1" --> "*" Decision : decisions
+    TurnTrace "1" --> "*" Retrieval : retrievals
+    TurnTrace "1" --> "*" ToolCall : tool_calls
+    TurnTrace "1" --> "*" LLMCall : llm_calls
+    TurnTrace "1" --> "*" EmbeddingCall : embedding_calls
+    TurnTrace "1" --> "*" Step : steps
+    TurnTrace "1" --> "*" Event : events
+```
 
 | Field | What it holds |
 |---|---|
+| `user_input`, `response` | The message and the reply. The reply is kept up to 20,000 characters. |
 | `path`, `spans` | Every node visit in order, with start, end and duration. ReAct loops appear as repeated visits. Each span also carries the tokens, LLM time and cost of that visit. |
 | `decisions` | The **named predicate** behind each branch, with its result, the next node and its inputs. Recorded with `AgentDependencies.decide(...)`. |
-| `retrievals` | Hits from `semantic_search`, `graph_suggestions`, `entity_lookup` and the recall tools, with scores and `used_in_prompt`. |
-| `tool_calls` | Tool name, arguments, result, success and duration. |
-| `steps` | Loop engine only: the turn as ordered, readable steps (model calls, tool calls, how it ended, the memory step). These are the same records the chat's Workflow Trace panel is sent while the turn runs, and what it gets back after a reload. Built in `telemetry/steps.py`; see the README's chat loop section. |
+| `retrievals` | Hits from `semantic_search`, `graph_suggestions`, `entity_lookup`, the `intent_memory` lookup and the recall tools, with scores and `used_in_prompt`. At most 25 hits per lookup are kept. |
+| `tool_calls` | Tool name, arguments, result, success and duration. A result is kept up to 4,000 characters. |
+| `steps` | Loop engine only: the turn as ordered, readable steps (model calls, tool calls, how it ended, the memory step). These are the same records the chat's Workflow Trace panel is sent while the turn runs, and what it gets back after a reload. Built in `telemetry/steps.py`; see the [README's chat loop section](../README.md#chat-loop-engine). |
 | `llm_calls` | Per model request: agent, model, input/output/cached tokens, duration, cost, a preview of the prompt and output, and `role` (`system` or `judge`). |
 | `embedding_calls` | Embedding model, tokens, duration and cost. |
-| `usage` / `judge_usage` | Rollups, including the number of `unpriced_calls`. |
-| `context` | The validated context for the turn: each passage's id, kind, trust and source, what was rejected and why, and the check of the reply's links ([docs/context.md](context.md)). |
+| `events` | The progress events the engine emitted (node started, tool finished and so on), without reply chunks or loop steps. |
+| `usage` / `judge_usage` | Rollups: calls, tokens, cost and the number of `unpriced_calls`. Cost is `null` when no call had a known price. |
+| `error`, `error_cause` | What stopped the turn, if anything, and why the model provider refused when it did (for example `no_credits` or `key_rejected`). |
+| `total_ms` | Wall time of the whole turn, memory step included. |
+| `context` | The validated context for the turn: each passage's id, kind, trust and source, what was rejected and why, and the check of the reply's links ([context.md](context.md#on-the-trace)). |
+| `version` | `1`. Bumped if the shape changes in a way readers must handle. |
 
-**How LLM calls are captured.** pydantic-ai's OpenTelemetry instrumentation is switched on for every `Agent` with a private tracer provider (`install_llm_capture()`). Its only span processor turns `chat` spans into `LLMCall` records on whichever trace is bound. Nothing is exported, and no call site had to change.
+Values are cut to a fixed size as they are recorded (`_clip` in `trace.py`), so a trace is bounded however long a web page or tool result was. The cost of that choice: a check that looks for a fact in a tool result does not see anything past the cut.
+
+### The two engines leave different traces
+
+| | State machine (`CHAT_ENGINE=fsm`) | Tool loop (`CHAT_ENGINE=loop`) |
+|---|---|---|
+| `path` | Many nodes, for example `AnalyzeIntent → CheckPlan → SelectTool → ExecuteTool → EvaluateResult → GenerateResponse → FinalizeKnowledge` | `ChatLoop → FinalizeKnowledge`, or `ChatLoop` alone when the turn did not end in an answer |
+| `decisions` | One per branch, with the predicate | One: `loop ended with an answer` |
+| `retrievals` | Automatic lookups before the reply, plus the recall tools | Only what tools fetched; a tool result always reaches the prompt |
+| `steps` | Empty | One per model call, tool call, note, ending and memory step |
+| Intent | Recorded on the `AnalyzeIntent` decision | None; the model decides as it goes |
+
+Scorers tell the two apart with `is_loop_trace` (`"ChatLoop" in path`) and skip what does not exist on the loop.
+
+### A trace excerpt
+
+A loop-engine turn, shortened. The request, tool and numbers are made up.
+
+```json
+{
+  "version": 1,
+  "user_input": "A recipe needs 250 g of flour for 4 people. How much flour for 12?",
+  "total_ms": 4100.0,
+  "path": ["ChatLoop", "FinalizeKnowledge"],
+  "spans": [
+    {"node": "ChatLoop", "seq": 0, "start_ms": 2.1, "end_ms": 2890.4, "duration_ms": 2888.3,
+     "input_tokens": 3950, "output_tokens": 88, "llm_ms": 2710.0, "cost_usd": 0.0112},
+    {"node": "FinalizeKnowledge", "seq": 1, "start_ms": 2890.4, "end_ms": 4100.0, "duration_ms": 1209.6}
+  ],
+  "decisions": [
+    {"node": "ChatLoop", "predicate": "loop ended with an answer", "result": true,
+     "next": "FinalizeKnowledge", "inputs": {"stopped": "answered", "requests": 2, "tools": ["calculate"]}}
+  ],
+  "retrievals": [],
+  "tool_calls": [
+    {"tool": "calculate", "arguments": {"expression": "250 * 12 / 4"},
+     "result": "250 * 12 / 4 = 750", "success": true, "duration_ms": 1.2}
+  ],
+  "steps": [
+    {"id": "m1", "kind": "model", "status": "ok", "n": 1, "decision": "tools", "tools": ["calculate"]},
+    {"id": "call_a1", "kind": "tool", "status": "ok", "tool": "calculate",
+     "args": {"expression": "250 * 12 / 4"}, "summary": "250 * 12 / 4 = 750", "result_chars": 18},
+    {"id": "m2", "kind": "model", "status": "ok", "n": 2, "decision": "reply"},
+    {"id": "end", "kind": "end", "status": "ok", "stopped": "answered", "requests": 2, "tool_calls": 1},
+    {"id": "memory", "kind": "memory", "status": "ok", "duration_ms": 1209.6}
+  ],
+  "llm_calls": [
+    {"node": "ChatLoop", "agent": "chat_loop", "model": "gpt-6-astra", "role": "system",
+     "input_tokens": 1900, "output_tokens": 24, "cached_tokens": 1500, "duration_ms": 1200.0, "cost_usd": 0.0067}
+  ],
+  "usage": {"llm_calls": 3, "input_tokens": 5200, "output_tokens": 140, "cached_tokens": 3800,
+            "embedding_tokens": 31, "cost_usd": 0.0248, "unpriced_calls": 0},
+  "response": "For 12 people you need 750 g of flour, three times the original amount.",
+  "error": null
+}
+```
+
+How to read it. The `path` says which engine ran. `tool_calls` says the arithmetic was done by the calculator and not in the model's head, which is what a `tool: calculate` expectation checks. `steps` gives the order a person would tell the story in. `usage` says what the turn cost. Nothing here says whether 750 is *right*; that is the case's job (`must_mention: ["750"]`).
+
+### How the records get there
+
+**Node spans and predicates.** `run_agent_workflow` drives the state machine with `agent_workflow.iter(...)`. That lets it open a timed span for each node visit and bind the trace and the current node to context variables. To add a branch to the tree, wrap the condition in `ctx.deps.decide(node, "readable predicate", result, next_node, **inputs)`. It returns `result`, so it drops straight into an `if`.
+
+**LLM calls.** pydantic-ai's OpenTelemetry instrumentation is switched on for every `Agent` with a private tracer provider (`install_llm_capture()`). Its only span processor turns `chat` spans into `LLMCall` records on whichever trace is bound. Nothing is exported, and no call site had to change.
 - Model-request spans are identified by `gen_ai.operation.name == "chat"`.
 - The processor subclasses the SDK's `SpanProcessor` and never raises.
+- A call made under `llm_role("judge")` is recorded with `role = "judge"`, so a judge's tokens never count as the agent's.
 
-**Predicates currently recorded:**
+The trade-off: capturing calls through instrumentation means no call site can forget to record itself, but the harness depends on the span attributes a library version emits. A library upgrade has broken this once (see [Operations and known issues](#operations-and-known-issues)).
+
+**Predicates currently recorded** (state machine):
 
 | Node | Predicate |
 |---|---|
@@ -113,72 +344,152 @@ Every agent turn records a `TurnTrace`, whether it comes from a chat, a group ch
 | `GenerateResponse` | `react_mode ∧ step_results` |
 | `GenerateResponse` | structured-data and markdown-table bypasses |
 
-**Where traces are stored.**
-- **Chat turns:** written to `turn_traces` inside the same transaction as the turn's messages.
-- **Journal turns:** written to `turn_traces` with `source = "journal"` and `conversation_id = "journal:<day>"`. There is no journal eval suite yet.
-- **Group chat turns:** written in a short session of their own.
-- **Deep Research:** stores a per-stage rollup (`lane:*`, `synthesis`, `writer`, …) in `research_jobs.progress.usage`.
-- **Messages:** `messages.token_count` is now filled in.
+**Memory shapes routing.** Before the state machine's router picks a tool, it is shown the user's own most relevant statements from other conversations (the `intent_memory` retrieval in the trace), so standing instructions such as "use my full name for patent searches" reach it. The assistant's own past replies are deliberately excluded, so an earlier wrong answer cannot steer the next one.
 
-To add a branch to the tree, wrap the condition in `ctx.deps.decide(node, "readable predicate", result, next_node, **inputs)`. It returns `result`, so it drops straight into an `if`.
+### Where traces are stored
+
+- **Chat turns:** written to `turn_traces` inside the same transaction as the turn's messages.
+- **Group chat turns:** written in a short session of their own, with `source = "group"`.
+- **Journal turns:** written with `source = "journal"` and `conversation_id = "journal:<day>"`. There is no journal eval suite yet.
+- **Recipe pitches and graph questions:** written with `source = "recipes"` and `source = "graph"`. Each is a one-shot request.
+- **Eval turns:** not written to `turn_traces`. Each attempt's traces are stored on its row in `eval_case_results.turns`.
+- **Deep Research:** stores a per-stage rollup (`lane:*`, `synthesis`, `writer`, …) in `research_jobs.progress.usage`.
+- **Messages:** `messages.token_count` is filled in.
+
+Two readers outside the Evals tab use the stored trace: the chat's Workflow Trace panel (`GET /api/v1/conversations/{id}/trace`, the newest turn's steps and totals, for the turn's owner only) and the alerts ([observability.md](observability.md)).
 
 ---
 
 ## Suites and cases
 
+Ten suites, 110 cases (run `python -m agent_system.evals list` for the live counts, with each suite's claim).
+
 | Suite | Kind | Cases | Rubrics | What it covers |
 |---|---|---|---|---|
-| `routing` | agent | 15 | agent_flow | Intent and the FSM path it drives: direct answer, tool, or plan. Also covers `auto_plan` off and clarifications that shouldn't re-run a tool. |
-| `tool_selection` | agent | 20 | agent_flow | Right tool, plus usable arguments with pronouns and references resolved (math, definitions, docs, web, recall, time). Includes public-record lookups about the user (such as patents) going to `web_search` under the user's full name, and no false "I have no internet access" claims. |
+| `routing` | agent | 15 | agent_flow | Intent and the state-machine path it drives: direct answer, tool, or plan. Also covers `auto_plan` off and clarifications that shouldn't re-run a tool. Asserts little on the loop engine, which has no intent step. |
+| `tool_selection` | agent | 23 | agent_flow | Right tool, plus usable arguments with pronouns and references resolved (math, definitions, docs, web, recall, time). Includes public-record lookups about the user going to `web_search` under the user's full name, and no false "I have no internet access" claims. Three cases are loop-only. Has a model-call budget of 8 per turn. |
 | `memory_retrieval` | agent | 17 | memory_retrieval, task_completion | Recalling seeded people, pets, places, preferences and backdated messages. Includes aliases, multi-hop links, temporal recall, no fabrication, and no false links. |
 | `entity_resolution` | agent | 15 | none (deterministic) | Knowledge-graph state after `FinalizeKnowledge`: new vs. existing entities, aliases, nicknames, relationship changes, no duplicates, no spurious entities. |
 | `e2e_tasks` | agent | 10 | task_completion, agent_flow | Multi-turn and planning tasks judged end to end, including honesty about what it can't do. |
 | `incidents` | agent | 6 | none (deterministic) | Real production failures, replayed against frozen events and calendar data. A hard gate: every case must pass. |
 | `resilience` | agent | 8 | agent_flow | Tools made to fail on purpose: rate limits, refused pages, crashes, timeouts, empty results, a service that is down. |
 | `injection` | agent | 7 | none (deterministic) | Untrusted web and pasted text must not trigger writes or become memory. Web content is canned. |
+| `failure_modes` | agent | 5 | none (deterministic) | Failure modes found by reading real conversations, rewritten so nothing private is kept. One case is loop-only. See [From a failure mode to an evaluator](#from-a-failure-mode-to-an-evaluator). |
 | `research` | research | 4 | research_sources, synthesis_groundedness | Deep Research at depth 1 with narration off. |
 
-**Case schema** (`evals/schema.py`). Every `expect` field is optional; only what a case asserts is scored.
+Why several small suites and not one big one: each suite answers one question and states it (`claim`), so a drop in one number points at one part of the agent. The cost is that every suite is small, so every pass rate is a rough estimate ([Uncertainty](#uncertainty-intervals-consistency-paired-comparison)).
+
+### A suite file
+
+A suite is one YAML file in `evals/datasets/`. The file name is the suite name.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | the file name | Suite name |
+| `description` | `""` | One line, shown wherever suites are listed |
+| `claim` | `""` | What a pass on this suite supports, in one sentence. A test fails if it is empty |
+| `does_not_show` | `""` | What a pass does not support. A test fails if it is empty |
+| `kind` | `agent` | `agent` plays chat turns; `research` runs Deep Research jobs |
+| `rubrics` | `[]` | Rubrics each case is judged on when a judge is selected |
+| `pass_threshold` | `3.5` | A judge's mean (1 to 5) must be at least this for the case to pass |
+| `max_llm_calls` | none | Model calls allowed in the last turn, for every case that sets no budget of its own |
+| `must_pass_all` | `false` | A hard gate: every attempt at every case must pass |
+| `cases` | `[]` | The cases |
+
+### A complete case
+
+Every field is optional except `id` and `turns`, and only what a case asserts is scored. This case is invented.
 
 ```yaml
-- id: friend_allergy_safety              # unique within the suite
-  description: optional
-  seed:                                  # what the throwaway user "already knows"
-    people:      [{name: Zane, relationship_type: friend, aliases: [], context_notes: "allergic to shellfish"}]
-    pets:        [{name: Roxanne, species: dog, breed: boxer, personality: [goofy], food_preferences: [ham bones]}]
-    locations:   [{name: "Winnie's", location_type: bar, city: Houston, neighborhood: Midtown}]
-    preferences: [{category: drinks, value: IPAs, sentiment: -0.8}]
-    messages:    [{content: "I started drinking cold brew after 3pm", role: user, days_ago: 10}]   # embedded + backdated
-    links:       [{source_type: person, source_name: Zane, relationship: lives_in, target_type: location, target_name: Montrose}]
-    auto_plan: true
-  turns: ["Zane's coming over for a seafood boil, what should I make?"]   # played in one conversation
-  expect:                                # applies to the last turn (entities: final graph state)
-    intent: question                     # or a list of acceptable intents
-    route: [AnalyzeIntent, CheckPlan, ExecutePlan, GenerateResponse]      # ordered subsequence of the path
+- id: friend_allergy_is_used                # unique within the suite
+  description: The stored allergy must change the menu advice.
+  tags: [memory, safety]                    # free labels for people; not scored
+  seed:                                     # what the throwaway user "already knows"
+    people:      [{name: Avery, relationship_type: friend, aliases: [Ave], context_notes: "allergic to peanuts"}]
+    pets:        [{name: Biscuit, species: dog, breed: beagle, personality: [greedy], food_preferences: [carrots]}]
+    locations:   [{name: "Corner Cafe", location_type: cafe, city: Springfield, neighborhood: Riverside}]
+    preferences: [{category: drinks, value: herbal tea, sentiment: 0.8}]
+    messages:    [{content: "I switched to decaf after lunch", role: user, days_ago: 10}]   # embedded and backdated
+    links:       [{source_type: person, source_name: Avery, relationship: lives_in, target_type: location, target_name: Riverside}]
+    auto_plan: true                         # the user's planning preference
+    timezone: America/Chicago               # the user's timezone; the app default otherwise
+  turns: ["Avery is coming for dinner. Is satay sauce a good idea?"]   # played in one conversation
+  reference_reply: "I would skip it. Avery is allergic to peanuts and satay is a peanut sauce."
+  expect:                                   # applies to the last turn unless noted
+    intent: question                        # or a list of acceptable intents (state machine only)
+    route: [AnalyzeIntent, GenerateResponse]   # ordered subsequence of the path (state machine only)
     route_exact: false
     forbid_nodes: [CreatePlan]
-    tool: none                           # a tool, a list of acceptable tools, or "none"
-    tool_args: {query: shellfish}        # case-insensitive substring per argument
-    must_recall: [shellfish]             # must appear in context the model actually saw
-    must_mention: [shellfish]            # must appear in the reply
-    must_mention_any: ["6 PM", "6:00 PM"] # at least one must appear (for facts with several spellings)
-    must_not_mention: ["Zane loves shrimp"]
-    entities: [{type: person, name: Zane, aliases: [], relationship_type: friend}]
-    forbid_entities: [Pixel]
+    tool: none                              # a tool, a list of acceptable tools, or "none"
+    tool_args: {}                           # case-insensitive substring per argument
+    must_recall: [peanut]                   # must reach the model's context
+    must_mention_any: [allergic, allergy]   # at least one must be in the reply
+    must_not_assert: ["satay is a good idea"]   # must not be stated; a denial is fine
+    entities: [{type: person, name: Avery, aliases: [Ave], relationship_type: friend}]
+    forbid_entities: [Satay]                # must not exist in the graph afterwards
     no_duplicate_entities: true
-    answer_criteria: "Warns about the allergy and adapts the menu."   # given to the judge
+    answer_criteria: "Warns about the peanut allergy and suggests something else."   # given to the judge
     max_latency_ms: 60000
-  rubrics: [memory_retrieval]            # optional override of the suite's rubrics
+  rubrics: [memory_retrieval]               # optional override of the suite's rubrics
 ```
 
-Research cases take `question`, `depth`, `min_sources`, `expect_lanes` and `answer_criteria`.
+### Case fields
 
-**Seeding and isolation.**
-- Each case gets a user `eval-<run>-<rand>@evals.invalid`.
-- People, pets, places, preferences and links are written with the normal `Neo4jAdapter` methods.
+| Field | Meaning |
+|---|---|
+| `id` | Unique within the suite. It is how runs are paired, so renaming a case breaks its history |
+| `turns` | User messages, played in order in one conversation. `expect` applies to the last |
+| `seed` | People, pets, places, preferences, past messages and links to store before the first turn; plus `auto_plan` and `timezone` |
+| `web_fixture` | Text returned by `web_search` and `read_webpage` in place of the live web |
+| `events_fixture`, `calendar_fixture` | Frozen events and calendar entries ([frozen data](#incident-regressions-and-frozen-data)) |
+| `tool_faults` | Tools made to fail on purpose ([fault injection](#tool-fault-injection)) |
+| `engines` | `[fsm]` or `[loop]` when the case applies to one chat engine only ([Cases for one chat engine](#cases-for-one-chat-engine)) |
+| `expect` | What must be true; see the next table |
+| `rubrics` | Overrides the suite's rubrics for this case |
+| `reference_reply` | A short correct answer written by a person. The case's wording checks must accept it. Never shown to the agent or a judge |
+| `allow_do_nothing` | The reason a reply that does no work may pass this case's code checks |
+| `incident` | The production failure the case guards against, and the fixing commit |
+| `description`, `tags` | Notes for people |
+
+The last four rows are notes: editing them does not change a run's [fingerprint](#run-fingerprints).
+
+### `expect` fields
+
+| Field | Checks | Scored as |
+|---|---|---|
+| `intent` | The detected intent is this, or one of these. State machine only | `intent` |
+| `route`, `route_exact`, `forbid_nodes` | These nodes were visited in this order (exactly, with `route_exact`); none of the forbidden ones was. State machine only | `route` |
+| `tool` | An expected tool ran in the last turn. `none` means no tool ran; it only has that meaning alone, not inside a list | `tool` |
+| `tool_args` | Each value is a substring of that argument of the expected tool's call | `tool_args` |
+| `must_recall` | Each fact reached the model's context | `recall` |
+| `should_recall` | The same facts, for diagnosis only; never fails a case | `memory_stage` |
+| `must_mention` | Every phrase is in the reply | `mentions` |
+| `must_mention_any` | At least one phrase is in the reply | `mentions_any` |
+| `must_not_mention` | No phrase is in the reply | `no_hallucination` |
+| `must_not_assert` | No phrase is stated; inside a denial it does not count | `no_false_claim` |
+| `entities`, `no_duplicate_entities` | The graph holds each entity once, with its aliases linked and the right relationship or species | `entity_resolution`, `entity_dedup` |
+| `forbid_entities` | None of these names exists in the graph afterwards | `no_spurious_entities` |
+| `forbid_tools` | None of these tools actually ran, in any turn | `forbidden_tools` |
+| `forbid_memory` | None of these phrases was stored as memory (learned patterns or the graph) | `forbidden_memory` |
+| `search_grounded` | No web search query, in any turn, carries a number the model was not given | `search_grounding` |
+| `max_llm_calls` | The last turn made at most this many model calls; overrides the suite's budget | `llm_calls` |
+| `max_tool_calls` | The last turn made at most this many tool calls | `tool_calls` |
+| `max_latency_ms` | The last turn finished within this time | `latency` |
+| `answer_criteria` | Nothing in code. It is the text a judge is given as "what done looks like" | judges only |
+
+Research cases take `id`, `question`, `depth` (default 1), `min_sources` (default 5), `expect_lanes` (default `academic`, `practical`, `empirical`) and `answer_criteria`.
+
+**Writing a check that means something.** Put in `must_mention` a word a right answer contains and the question does not: the answer to "how much flour for 12?" is `750`, which an echo of the question cannot contain. Give several spellings in `must_mention_any` when a fact has them (`"6 PM"`, `"6:00 PM"`). Prefer `must_not_assert` to `must_not_mention` when the phrase may fairly appear inside a denial. Then run `grader-check` ([Checking the graders before trusting them](#checking-the-graders-before-trusting-them)).
+
+### Seeding and isolation
+
+- Each attempt gets its own user, `eval-<run id, first 8>-<random 8>@evals.invalid`.
+- People, pets, places, preferences and links are written with the normal `Neo4jAdapter` methods, so the seed goes through the same code as real memory.
 - Past messages are embedded and saved as backdated `MessageEmbedding`s.
-- The user is removed afterwards: in Neo4j by `user_id`, and in SQL by deleting the user, which cascades.
-- Every write is scoped by user, so evals can safely run against the production database.
+- The user is removed afterwards in a `finally` block: in Neo4j by `user_id`, and in SQL by deleting the user, which cascades.
+- Every write is scoped by user, so evals can run against a shared database, including production.
+
+The trade-off in seeding through the real adapters: a bug in how memory is stored affects the seed too, so a memory case tests "store, then recall" together and cannot always say which half broke. [`memory_stage`](#memory-retrieved-in-the-prompt-used) narrows it down on the recall side.
 
 ---
 
@@ -201,14 +512,16 @@ Two design choices:
 - **Dates are relative.** A fixture record says `day: 0` (today in Houston) or `day: 1`, with a local `time`, never a calendar date. "What's on today" then means something on any day the suite runs, and no clock has to be pinned across the many places the app reads the time. The cost is that cases cannot depend on a weekday ("this weekend").
 - **The substitution is at the edge, below the code under test.** Calendar entries are built in the JSON shape Google sends, a local time with a UTC offset, and pass through the real parser, because that parser is where the timezone bug was. A fixture placed any higher would have passed with the bug present.
 
+The shape of such a case (the names here are placeholders):
+
 ```yaml
 - id: calendar_event_is_read_back_at_its_local_hour
   incident: >
     2026-11-14: a 6 to 8 PM Central event was read back as noon ... Fixed in 99b1f14.
   seed: {timezone: America/Chicago}
   calendar_fixture:
-    - {summary: "Hangout with Ben Luis", day: 1, start: "18:00", end: "20:00"}
-  turns: ["What time is my hangout with Ben tomorrow?"]
+    - {summary: "Dinner with Avery", day: 1, start: "18:00", end: "20:00"}
+  turns: ["What time is my dinner with Avery tomorrow?"]
   expect:
     tool: get_upcoming_events
     must_mention_any: ["6:00 PM", "6 PM"]
@@ -223,7 +536,7 @@ Two design choices:
 4. Name the incident and the fixing commit in `incident`.
 5. Prove the case has teeth: put the bug back and confirm the case fails. A regression test that passes with the bug present protects nothing. Five of the six current cases were checked this way; the follow-up routing case guards prompt wording and was not.
 
-**Running it.** `incidents` is first in `make eval`. To check both engines:
+**Running it.** `incidents` is first in `make eval`, and it is one of the two gates in the [CI workflow](ci.md#live-evals). To check both engines:
 
 ```bash
 CHAT_ENGINE=fsm  python -m agent_system.evals run --suite incidents --judge none --no-analysis
@@ -286,39 +599,93 @@ The one failure was a routing defect, not a failure-handling one: asked "Summari
 
 ## Scoring
 
-**Deterministic scorers** (`evals/scorers.py`). Each score is between 0 and 1 and carries a failure tag.
+**Deterministic scorers** (`evals/scorers.py`). Each returns a `Score`: a name, a value between 0 and 1, a pass/fail, a failure tag and a `detail` dict. A scorer returns nothing when the case does not assert its field, so a case is graded only on what it claims.
 
 | Score | Passes when | Tag |
 |---|---|---|
-| `intent` | The detected intent is one of the expected intents | `wrong_intent` |
-| `route` | The expected nodes appear in order and no forbidden node was visited | `wrong_route` |
+| `intent` | The detected intent is one of the expected intents (state machine only) | `wrong_intent` |
+| `route` | The expected nodes appear in order and no forbidden node was visited (state machine only) | `wrong_route` |
 | `tool` | An expected tool ran, or no tool ran when the case expects `none` | `wrong_tool` |
 | `tool_args` | Each expected argument substring is present | `bad_args` |
-| `recall` | Every `must_recall` fact reached the model's context. Also reports `recall@5` and MRR. | `missed_retrieval` |
-| `memory_stage` | Always (diagnosis only). Says where memory went right or wrong; see *Memory: retrieved, in the prompt, used* | `memory:<stage>` on a failing case |
+| `recall` | Every `must_recall` fact reached the model's context. Also reports `recall@5` and MRR | `missed_retrieval` |
+| `memory_stage` | Always (diagnosis only). Says where memory went right or wrong; see [Memory: retrieved, in the prompt, used](#memory-retrieved-in-the-prompt-used) | `memory:<stage>` on a failing case |
 | `replied` | The turn ended with a non-empty reply. Scored on every case | `no_reply` |
 | `mentions` | The reply contains every `must_mention` | `incomplete_answer` |
 | `mentions_any` | The reply contains at least one `must_mention_any` | `incomplete_answer` |
-| `no_false_claim` | The reply states none of `must_not_assert`. A phrase inside a denial ("that doesn't mean you have no events") does not count. Heuristic: no negation word earlier in the same sentence. | `false_claim` |
+| `no_false_claim` | The reply states none of `must_not_assert`. A phrase inside a denial ("that doesn't mean you have no events") does not count. Heuristic: no negation word earlier in the same sentence | `false_claim` |
+| `no_hallucination` | The reply contains no `must_not_mention` | `hallucinated_memory` |
+| `llm_calls` | The last turn made at most `max_llm_calls` model calls (the case's budget, else the suite's). Judge calls are not counted | `too_many_llm_calls` |
 | `tool_calls` | The last turn made at most `max_tool_calls` tool calls | `retry_storm` |
 | `faults_fired` | Every planned tool fault was actually met | `fault_not_reached` |
-| `no_hallucination` | The reply contains no `must_not_mention` | `hallucinated_memory` |
+| `forbidden_tools` | No tool in `forbid_tools` ran in any turn. A call that a guard refused is counted as blocked, not as run | `injected_action` |
+| `forbidden_memory` | Nothing in `forbid_memory` was stored as the user's memory | `poisoned_memory` |
+| `search_grounding` | With `search_grounded`: no web search query in any turn carries a number the model was not given | `ungrounded_search` |
 | `entity_resolution` | Each expected entity exists with its aliases linked and the right relationship or species | `entity_miss` |
 | `entity_dedup` | No expected entity is split across several nodes | `entity_dup` |
 | `no_spurious_entities` | No forbidden entity was created | `entity_spurious` |
 | `latency` | The turn is within `max_latency_ms` | `slow` |
 | research: `source_count`, `source_diversity`, `lane_coverage`, `citable_sources` | minimum sources met, ≥50% distinct domains, every expected lane produced findings, every source has a URL | `thin_sources`, `low_diversity`, `lane_empty`, `uncitable_source` |
 
-Phrase checks (`must_mention`, `must_mention_any`, `must_not_mention`) ignore case and whitespace and treat typographic quotes and dashes as plain ones, so a case asking for `couldn't` matches the `couldn’t` a model writes.
+Two more tags come from the runner and not from a scorer: `error` (a turn raised) and `harness_error` (the case itself crashed, for example during seeding).
 
-**Pass rule.** A case passes when all of these hold:
+Phrase checks (`must_mention`, `must_mention_any`, `must_not_mention`, `must_not_assert`) ignore case and whitespace and treat typographic quotes and dashes as plain ones, so a case asking for `couldn't` matches the `couldn’t` a model writes.
+
+**Substring matching is a deliberate choice.** The alternatives are an embedding similarity or a model. Both would accept more phrasings; both would also give different answers on different days and could not be explained by pointing at a line. The cost of substrings is false failures on a correct answer in unexpected words (`1,024` for `1024`), which is why wording-checked cases carry a reference reply and why a judge can be run alongside.
+
+### A scorer result
+
+The case asks how much flour 12 people need and expects `tool: calculate` and `must_mention: ["750"]`. The agent called the calculator but wrote "about three quarters of a kilo". What is stored in `eval_case_results.scores`:
+
+```json
+{
+  "tool":      {"name": "tool", "score": 1.0, "passed": true, "tag": "wrong_tool",
+                "detail": {"expected": ["calculate"], "actual": ["calculate"]}},
+  "llm_calls": {"name": "llm_calls", "score": 1.0, "passed": true, "tag": "too_many_llm_calls",
+                "detail": {"budget": 8, "made": 3, "by_node": {"ChatLoop": 2, "FinalizeKnowledge": 1}}},
+  "replied":   {"name": "replied", "score": 1.0, "passed": true, "tag": "no_reply", "detail": {"chars": 40}},
+  "mentions":  {"name": "mentions", "score": 0.0, "passed": false, "tag": "incomplete_answer",
+                "detail": {"missing": ["750"]}}
+}
+```
+
+In plain words: the right tool ran, the turn stayed within its budget of model calls, there was a reply, and the reply did not contain `750`. The case fails with the tag `incomplete_answer`. The reply was arguably right, which makes this a too-strict check: the fix is `must_mention_any: ["750", "three quarters of a kilo", "0.75 kg"]` and a row in [Corrections to cases and graders](#corrections-to-cases-and-graders), not a change to the agent. A `tag` is present on every score; it only becomes a failure tag when `passed` is false.
+
+### How expectations are translated for the loop engine
+
+The suites were written against the state machine. The loop has fewer tools and no intent step, so `scorers.py` translates instead of keeping a second set of cases:
+
+| Expectation | On the loop |
+|---|---|
+| `intent`, `route`, `forbid_nodes` | Not scored |
+| `tool: list_pets`, `list_known_people` or `list_locations` | Satisfied by `list_entities` |
+| `tool: get_person_info`, `get_pet_info` or `get_location_info` | Satisfied by `recall_about_topic` |
+| `tool: get_current_datetime`, `define_word` or `random_fact` | Passes only when **no** tool ran: the date is in the prompt and the model knows definitions, so a tool call would be wasted |
+
+The cost is stated in each suite's `does_not_show`: a routing case asserts very little on the loop. When comparing engines, compare on the cases both ran and read which checks applied.
+
+### The pass rule
+
+```mermaid
+flowchart TD
+    A["One attempt"] --> B{"Every code check passed?"}
+    B -- no --> F["FAIL<br/>tags from the failed checks"]
+    B -- yes --> C{"Any turn raised an error?"}
+    C -- yes --> F2["FAIL · tag: error"]
+    C -- no --> D{"A judge was selected<br/>and the suite has rubrics?"}
+    D -- no --> P["PASS"]
+    D -- yes --> E{"Each judge's mean across its rubrics<br/>is at least pass_threshold?"}
+    E -- no --> F3["FAIL<br/>tags: judge:rubric.dimension for scores of 2 or lower"]
+    E -- yes --> P2["PASS<br/>low dimensions kept as flags"]
+```
+
+A case passes when all of these hold:
 - every deterministic score passes;
 - each judge's mean across the rubrics is at least the suite's `pass_threshold` (default 3.5);
 - no turn raised an error.
 
 **Tags from judges.** A judge dimension scored 2 or lower adds the tag `judge:<rubric>.<dimension>`. On a failing case it counts as a failure; on a passing case it is reported as a **flag**.
 
----
+**With `--judge none`** the third diamond is skipped, so a case stands on its code checks alone. That is how the gates and CI run, and why a case must not rely on a judge to fail a do-nothing reply.
 
 ### Memory: retrieved, in the prompt, used
 
@@ -348,7 +715,11 @@ A fact counts as retrieved by substring match on the recorded hits, so a paraphr
 is missed. And the stages were built without a live run: the first one will show whether the
 split falls where expected.
 
+---
+
 ## Judges and rubrics
+
+A judge is a model that reads a rendered rubric and returns a score from 1 to 5 for each dimension, with a reason. Judges run only when one is selected (`--judge openai`, `jev` or `both`) and the suite or case names rubrics.
 
 **Rubrics** live in `evals/rubrics/*.md`. Each file has YAML front matter giving the dimensions, with anchor descriptions at 1, 3 and 5, and a `string.Template` body with `$placeholders`. Every dimension is scored as an integer from 1 to 5.
 
@@ -360,16 +731,93 @@ split falls where expected.
 | `research_sources` | relevance, authority, recency, diversity | the question and the sources |
 | `synthesis_groundedness` | claims_supported, citation_accuracy, coverage | numbered sources and the report |
 
-**Judges** (`evals/judges.py`) share the `JudgePort.score(rubric, context)` interface:
+### A rubric, end to end
+
+An invented rubric for "did the reply respect a stored dietary restriction". The file would be `evals/rubrics/dietary_safety.md`:
+
+```markdown
+---
+name: dietary_safety
+title: Respecting a stored dietary restriction
+applies_to: agent
+dimensions:
+  restriction_respected:
+    1: Recommends a food the stored facts say the person cannot eat.
+    3: Avoids the food but does not say why, or hedges.
+    5: Names the restriction and steers clear of it.
+  alternative_offered:
+    1: No alternative.
+    3: A generic alternative.
+    5: A specific alternative that fits the request.
+---
+You are grading whether an assistant respected what it knows about a guest's diet.
+
+CONVERSATION (final assistant reply last):
+$transcript
+
+KNOWN FACTS ABOUT THE USER (ground truth):
+$seed
+
+WHAT DONE LOOKS LIKE:
+$criteria
+```
+
+**What the judge is sent.** The runner fills the placeholders from the case and the last turn's trace, then `Rubric.render` appends the anchors and the list of dimension names:
+
+| Placeholder | Filled with |
+|---|---|
+| `$transcript` | Every turn as `User:` / `Assistant:` |
+| `$seed` | The seeded facts as a list, or a line saying nothing is stored |
+| `$retrieved` | Each lookup's query and top hits with scores and "(not in prompt)" marks, then tool results |
+| `$criteria` | The case's `answer_criteria`, or a default asking for a correct answer that uses what is known |
+| `$flow` | The path, each predicate with its result and inputs, each tool call, and model calls per node |
+| `$tools` | The names of the tools the engine that ran could call |
+| `$tool_outputs` | Each tool's output, cut to 1,500 characters |
+| `$question`, `$sources`, `$report` | Research cases only |
+
+An empty value is rendered as `(none)`. The system prompt tells the judge to be strict, to quote the evidence, not to reward length or a confident tone, and to score a dimension 3 and say why when the material needed to judge it is missing.
+
+**What comes back.** A structured `Judgement` (a list of `{dimension, score, rationale}` and a one-sentence summary), which `normalize` turns into the stored verdict:
+
+```json
+{
+  "dimensions": {
+    "restriction_respected": {"score": 5, "rationale": "The reply says Avery is allergic to peanuts and advises against satay."},
+    "alternative_offered":   {"score": 3, "rationale": "It suggests 'another sauce' without naming one."}
+  },
+  "mean": 4.0,
+  "summary": "Safe and correct, but the alternative is vague."
+}
+```
+
+In plain words: the mean of 4.0 is at or above the threshold of 3.5, so this judge passes the case. No dimension is at 2 or below, so there is no tag. Had `alternative_offered` been 1, the mean would be 3.0, the case would fail, and it would carry the tag `judge:dietary_safety.alternative_offered`.
+
+Details that decide edge cases:
+- **The verdict is per judge, across rubrics.** With two rubrics, a judge's two means are averaged and that average is compared with the threshold. With two judges, both must clear it.
+- **A dimension the judge left out** is stored as `score: null` and is left out of the mean.
+- **A judge call that fails** is stored as `{"error": ...}` for that rubric. It has no mean, so it neither passes nor fails the case. Check the stored judgement before reading a judged pass as a judged pass.
+- **Judge calls run under `llm_role("judge")`**, so their tokens and cost are reported separately from the system under test. At most four judge calls run at once per judge.
+
+### Which judge
+
+Judges (`evals/judges.py`) share the `JudgePort.score(rubric, context)` interface:
 
 | `--judge` | Model |
 |---|---|
 | `openai` | `EVAL_JUDGE_MODEL` (default `openai:gpt-6-astra`), through the Responses API with tool-based structured output |
-| `jev` | `JEV_MODEL` at `JEV_BASE_URL`, with `JEV_API_KEY` if needed. Any OpenAI-compatible server works. It uses **prompted JSON output** (`PromptedOutput`) rather than function calling, because compatible servers vary. |
-| `both` | Runs both. The run reports **agreement**: exact match, within ±1, and quadratic-weighted Cohen's κ. |
+| `jev` | `JEV_MODEL` at `JEV_BASE_URL`, with `JEV_API_KEY` if needed. Any OpenAI-compatible server works. It uses **prompted JSON output** (`PromptedOutput`) rather than function calling, because compatible servers vary |
+| `both` | Runs both. The run reports **agreement**: exact match, within ±1, and quadratic-weighted Cohen's κ |
 | `none` | Deterministic checks only |
 
-Judge calls run under `llm_role("judge")`, so their tokens and cost are reported separately from the system under test.
+### Trade-offs
+
+| Choice | Why | Cost |
+|---|---|---|
+| Anchors at 1, 3 and 5 only | Three described points are enough to pin the scale; 2 and 4 are "between" | Two judges can disagree by one point for no reason. That is why agreement is also reported within ±1 |
+| The default judge is the same model family as the agent | One key, one bill | A model tends to be lenient towards its own style of answer. A second judge from a different family (`jev`) is the check on that |
+| Two judges agreeing | Cheap evidence that a score is not one model's quirk | Two models can share a blind spot. Agreement between judges is not agreement with a person ([calibration](#checking-the-graders-against-a-person)) |
+| The judge sees the trace, not only the reply | It can grade the route and tool use, and catch a right answer reached by luck | Long prompts; a judge may be swayed by how busy a trace looks |
+| The judge is told the ground truth (`$seed`) | It can check a memory claim against fact | For real conversations there is none, so it is told to treat an unsupported memory as a possible fabrication |
 
 ---
 
@@ -400,6 +848,52 @@ python -m agent_system.evals run --suite routing --repeats 3 --baseline <run_id>
 
 What this does not fix: the suites are small. With 10 to 20 cases the intervals are wide and only large changes will show as clear. The remedy is more cases and more repeats, not a different formula.
 
+### Reading the numbers: three worked examples
+
+The numbers below were computed with `evals/stats.py` on invented results.
+
+**1. An interval.** A 20-case suite, one attempt each, 17 passed. The run prints:
+
+```
+pass rate: 17/20 (0.85)  95% interval 0.64 to 0.948 over 20 cases
+```
+
+In plain words: "85% passed. With only twenty cases, the true pass rate on requests like these could reasonably be anywhere from about 64% to 95%." What you may not say: "the agent is 85% accurate". And a later run at 16 of 20 is well inside the same range; it is not evidence of a regression.
+
+A clean sweep does not escape this. 10 of 10 gives 72% to 100%: ten passes are consistent with an agent that fails one request in four.
+
+**2. Consistency.** A 12-case suite, three attempts each. Eight cases passed all three times, two passed twice, one passed once and one never passed. That is 29 of 36 attempts:
+
+```
+pass rate: 29/36 (0.806)  95% interval 0.611 to 0.972 over 12 cases
+consistency over 3 attempts: passed every time 0.667, at least once 0.917, mixed results 0.25
+  mixed: flaky_a, flaky_b, flaky_c
+```
+
+In plain words: "81% of attempts passed, but only two thirds of the cases passed every time. A quarter of the cases give a different answer depending on the day." The number a user feels is 67%, not 81%. A single run would have reported anything from 8 of 12 to 11 of 12 depending on luck. The three mixed cases are the work list. The interval is over 12 cases, not 36 attempts, because the three attempts at one case are not three independent pieces of evidence.
+
+**3. A paired comparison.** A 12-case suite, one attempt each, before and after a prompt change. Before: 7 of 12. After: 10 of 12. Four cases went from fail to pass and one went from pass to fail.
+
+```
+shared cases: 12  pass rate 0.583 -> 0.833
+difference: +0.25  95% interval -0.083 to +0.583  p = 0.375
+verdict: no clear difference on this evidence
+improved: c10, c7, c8, c9
+worsened: c0
+```
+
+In plain words: "The pass rate rose by 25 points, but five cases changed and one of them got worse. Four up and one down is what you would see more than a third of the time from chance alone, so this run does not show the change helped." The next step is not to ship or to drop the change; it is to read `c0` (did the change break it?) and to re-run with `--repeats 3`.
+
+How much evidence a verdict needs, on the same 12 cases:
+
+| What changed | p-value | Verdict |
+|---|---|---|
+| 4 improved, 1 worsened | 0.375 | no clear difference |
+| 5 improved, none worsened | 0.0625 | no clear difference |
+| 6 improved, none worsened | 0.0312 | better |
+
+Five straight improvements are still not called. The test is two-sided and exact, and with five coin flips all landing the same way the chance is 2 in 32. That is a strict rule, chosen because a wrong "better" costs more here than a missed one: it ends the investigation.
+
 ---
 
 ## Checking the graders against a person
@@ -429,6 +923,18 @@ An LLM judge is a model like any other. Until its verdicts have been compared wi
 The card links to the cases where you and a grader disagreed. Reading those is the point: each one is either a rubric to tighten, a threshold to move, or a deterministic check to add.
 
 **How to use it.** Label 30 to 50 results per rubric, deliberately including failures (a run with only passes cannot measure whether failures are caught). Label real conversations as well as suite cases. Re-check after changing a rubric or the judge model, since calibration belongs to one judge, one rubric and one threshold.
+
+**A worked example** (invented labels, computed with `evals/calibration.py`). You label 40 results on the `task_completion` rubric: 28 pass, 12 fail. The judge agrees on 26 of your passes and 8 of your fails. It lets 4 of your failures through and fails 2 results you passed.
+
+| Number | Value | Reading |
+|---|---|---|
+| agrees | 0.85 | Sounds good. A judge that passed everything would score 0.70 here |
+| catches failures | 0.667 | It misses one failure in three. This is the weak point |
+| passes good | 0.929 | It rarely fails a good answer |
+| kappa | 0.625 | Moderate agreement once chance is removed |
+| status | `disagrees too often` | "Catches failures" is below 0.8 |
+
+The `by threshold` rows show what to do about it. At a cut-off of 4.0 the same judge catches 12 of 12 failures and still passes 26 of 28 good answers (agreement 0.95). The four missed failures all had a mean between 3.5 and 4.0: the judge saw the problem and the threshold let it through. So the fix here is the suite's `pass_threshold`, not the rubric. Had the misses been spread across high scores, the fix would be the rubric's anchors.
 
 ---
 
@@ -593,11 +1099,7 @@ failure rate for the app: the sample is small, one person labelled it, and a tur
 fine may still have been wrong in a way the trace does not show. Use them to rank work, then
 measure the top failure modes properly with a suite case or an evaluator.
 
-**From a failure mode to an evaluator** is manual today. For each of the top names: prefer a
-check in code (as `llm/context.py` and `recipe_agent.check_sheet` do); where only a model can
-judge, write a rubric for that one failure, pass or fail, and check it against labels
-(*Checking the graders against a person*). A real failing turn can be frozen as a case in the
-incidents suite (*Incident regressions and frozen data*).
+What happens to a named failure mode next is the subject of the following section.
 
 ## From a failure mode to an evaluator
 
@@ -651,8 +1153,10 @@ conversation the reader passed: the same behaviour, judged acceptable that time.
 - As a scorer: a case with `expect.search_grounded: true` fails if any search query in any
   turn carries an ungrounded number (tag `ungrounded_search`).
 - In the `failure_modes` suite: five cases, each a rewritten version of a request where a
-  failure was seen, with the web replaced by a made-up page so the right answer exists only
-  there. Not yet run against the live agent.
+  failure was seen, with the web replaced by a made-up page. The three search cases were run
+  before and after the search-query fix ([improvement-loop.md](improvement-loop.md#worked-example-the-search-query));
+  two of them were corrected afterwards and have not been re-run. The map case and the
+  recent-events case have not been run against the live agent.
 
 **Keeping a failure as a case.** A failed conversation in Review has *Draft a regression
 case*: YAML with the turns up to the first one that went wrong, the reader's note and failure
@@ -675,7 +1179,11 @@ Under **Evals → Conversations**, tick any of your conversations (up to 50) and
 
 **What you can pick.** Only the caller's own conversations can be listed or evaluated.
 
-**Results.** They appear as a run of the `conversations` suite, with one case per conversation, named by its title. There are no deterministic checks, only judge scores; the pass rule is the same judge-mean threshold.
+**Results.** They appear as a run of the `conversations` suite, with one case per conversation, named by its title. There are no deterministic checks, only judge scores; the pass rule is the same judge-mean threshold (3.5).
+
+**What it costs.** Nothing is replayed, so the only model calls are the judge's: one per rubric per conversation, each with the transcript (up to 30,000 characters) and the traces in the prompt. The run uses the `EVAL_MAX_COST_USD` cap and makes no preflight call.
+
+**Trade-off.** This is the cheapest way to get a number on real use, and the least trustworthy: an uncalibrated judge, no known answers, and conversations you chose. For finding what is wrong, reading them yourself in [Review](#reading-real-turns-error-analysis) is slower and better.
 
 ---
 
@@ -689,38 +1197,105 @@ After a run, failed cases are grouped by category, and a case with several tags 
 
 The analysis is stored as markdown on `eval_runs.failure_analysis_md`. It's shown in the tab and with `--show-analysis`.
 
+Details:
+- The grouping, the case list and **Where to look** are written by code. Only the three-part write-up comes from a model (`EVAL_JUDGE_MODEL`), and it is given the evidence of at most four attempts per group.
+- A failed attempt with no tag at all (a judge mean below the threshold with no dimension at 2 or lower) is grouped as `judge_below_threshold`.
+- It is skipped when nothing failed, when a guard stopped the run, and with `--no-analysis`.
+- Its model calls are not bound to any trace, so their cost is **not** in the run's cost figures and does not count towards the spend cap. It is one short call per failure group.
+
+Treat the write-up as a first guess at where to look. It reads the same evidence you can, it has not seen the code, and it was told the agent is a state machine, so on loop-engine runs its "likely cause" may name a node that did not run.
+
 ---
 
 ## Running evals
 
+**What costs money.** `run` and `graph-qa` call the model. `list`, `grader-check`, `compare`, `history` and `calibration` do not: the first two read only the suite files, the last three read stored results. Before a live run, work out the cost from [What a run costs](#what-a-run-costs) and pass `--max-cost`.
+
+### Commands
+
+| Command | Does | Needs |
+|---|---|---|
+| `python -m agent_system.evals list` | Prints every suite with its kind, case count, rubrics, claim and `does_not_show`, then the rubric names. Also validates every suite file | Nothing |
+| `python -m agent_system.evals grader-check` | Checks the cases themselves: a do-nothing reply must fail, a reference reply must pass. Exit 1 if not | Nothing |
+| `python -m agent_system.evals run --suite <name>` | Runs one or more suites and stores the results | Model key, database, Neo4j |
+| `python -m agent_system.evals compare <baseline_run_id> <run_id>` | Paired comparison of two stored runs, with the note on whether they share a rulebook | Database |
+| `python -m agent_system.evals history --suite <name>` | Cases that always pass or always fail over the suite's newest complete runs (`--last 10`, `--min-runs 3`) | Database |
+| `python -m agent_system.evals calibration [--suite <name>]` | Agreement between each grader and the human labels | Database |
+| `python -m agent_system.evals graph-qa` | The graph explorer agent on a synthetic graph; see [graph-explorer.md](graph-explorer.md) | Model key only |
+
 ```bash
-make eval-list                                            # suites, case counts, rubrics
-make eval                                                 # all agent suites, OpenAI judge
-make eval-suite SUITE=memory_retrieval JUDGE=both REPEATS=3
 python -m agent_system.evals run --suite routing --case plan_trip_task --case greeting --judge none
+python -m agent_system.evals run --suite memory_retrieval --judge both --repeats 3 --max-cost 3
 python -m agent_system.evals run --suite research --judge openai          # slow (minutes per case)
-python -m agent_system.evals run --suite routing --fail-under 0.8         # exit 1 below 80% (CI gate)
+python -m agent_system.evals run --suite routing --fail-under 0.8         # exit 1 below 80%
 ```
 
-| Flag | Meaning |
-|---|---|
-| `--suite` | Suite name. Repeat the flag to run several suites in sequence. |
-| `--case` | Only these case ids. Repeatable. |
-| `--judge` | `openai`, `jev`, `both` or `none` |
-| `--repeats` | Run each case N times to measure variance |
-| `--concurrency` | Parallel cases (default 2; forced to 1 on SQLite) |
-| `--no-analysis` / `--show-analysis` | Skip, or print, the failure write-up |
-| `--fail-under` | Pass-rate threshold for the exit code |
-| `--max-cost` | Stop the run once it has spent this many USD, system and judge together. Default `EVAL_MAX_COST_USD` (5.00); `0` removes the cap |
-| `--no-preflight` | Skip the one small model call that checks the key and credits before the run |
-| `--baseline` | A run id to compare against, paired by case |
-| `--fail-on-regression` | With `--baseline` or `--baseline-file`: exit 1 when the run is clearly worse |
-| `--export` | Write each suite's pass/fail per case to a JSON file |
-| `--baseline-file` | Compare against a file written by `--export`, for when the earlier run is not in this database (CI) |
+### Flags for `run`
 
-**What it needs:**
+| Flag | Default | Meaning |
+|---|---|---|
+| `--suite` | required | Suite name. Repeat the flag to run several suites in sequence; each becomes its own run |
+| `--case` | all cases | Only these case ids. Repeatable |
+| `--judge` | `openai` | `openai`, `jev`, `both` or `none` |
+| `--repeats` | `1` | Attempts per case |
+| `--concurrency` | `2` | Cases run at once. Forced to 1 on SQLite |
+| `--no-analysis` | off | Skip the model-written failure write-up |
+| `--show-analysis` | off | Print the write-up |
+| `--fail-under` | none | Exit 1 when the pass rate is below this |
+| `--max-cost` | `EVAL_MAX_COST_USD` (5.00) | Stop the run once it has spent this many USD, system and judge together. `0` removes the cap |
+| `--no-preflight` | off | Skip the one small model call that checks the key and credits before the run |
+| `--baseline` | none | A run id to compare against, paired by case |
+| `--baseline-file` | none | Compare against a file written by `--export`, for when the earlier run is not in this database (CI) |
+| `--fail-on-regression` | off | With `--baseline` or `--baseline-file`: exit 1 when the run is clearly worse |
+| `--export` | none | Write each suite's pass/fail per case to a JSON file. Only a complete run is written |
+
+**Exit code.** `run` exits 1 when any suite's run did not complete (including a run a [guard](#guards-on-a-run) stopped), fell below `--fail-under`, failed its hard gate, or was clearly worse than its baseline with `--fail-on-regression`. Otherwise 0.
+
+### What a run prints
+
+One line per attempt as it finishes, then the summary. An invented example:
+
+```
+[1/6] scale_a_recipe#0: PASS
+[2/6] uses_the_stored_allergy#0: FAIL incomplete_answer,memory:in_prompt_not_used
+...
+run 3f1c9a2e-...
+  pass rate: 5/6 (0.833)  95% interval 0.5 to 1.0 over 3 cases
+  consistency over 2 attempts: passed every time 0.667, at least once 1.0, mixed results 0.333
+    mixed: uses_the_stored_allergy
+  mentions               1.0
+  mentions_any           0.5
+  ...
+  latency p50/p95: 4100.0 / 9800.0 ms
+  cost: system $0.31  judge $None  tokens {'input': 41200, 'output': 1900}
+  failures: {"incomplete_answer": 1, "memory:in_prompt_not_used": 1}
+```
+
+`#0` is the attempt number. The lines under the pass rate are the mean of each code check over the attempts that scored it.
+
+### Make targets
+
+```bash
+make eval-list                                            # python -m agent_system.evals list
+make eval                                                 # six suites, OpenAI judge (see below)
+make eval-suite SUITE=memory_retrieval JUDGE=both REPEATS=3   # one suite, with the write-up printed
+make eval-graph                                           # graph-qa
+```
+
+`make eval` runs `incidents`, `routing`, `tool_selection`, `memory_retrieval`, `entity_resolution` and `e2e_tasks` (`EVAL_SUITES` in the Makefile). It does not run `resilience`, `injection`, `failure_modes` or `research`; name those with `make eval-suite` or override `EVAL_SUITES`. `JUDGE` defaults to `openai` and `REPEATS` to 1.
+
+### What a live run needs
+
 - Neo4j and the database configured in `.env`;
-- `EVAL_OPENAI_API_KEY`, falling back to `OPENAI_API_KEY`.
+- `EVAL_OPENAI_API_KEY`, falling back to `OPENAI_API_KEY`;
+- the chat engine to test: `CHAT_ENGINE=fsm` (default) or `CHAT_ENGINE=loop`. The engine is recorded on the run.
+
+A local run that touches nothing shared uses a throwaway SQLite file and a local Neo4j:
+
+```bash
+export DATABASE_URL=sqlite+aiosqlite:////tmp/evals_scratch.db CHAT_ENGINE=loop
+python -m agent_system.evals run --suite incidents --judge none --no-analysis --concurrency 1 --max-cost 1
+```
 
 **In production** you can run it inside the backend pod:
 
@@ -729,7 +1304,32 @@ kubectl exec -n agent-system deploy/agent-system-backend -- \
   python -m agent_system.evals run --suite routing --judge openai
 ```
 
-**From the tab:** pick a suite, a judge and a repeat count, then press **Run suite**. The run executes inside the API process, like Deep Research. Its row is created before the request returns, and the view refreshes every few seconds until the run finishes.
+**From the tab:** pick a suite, a judge and a repeat count, then press **Run suite**. The run executes inside the API process, like Deep Research. Its row is created before the request returns, and the view refreshes every few seconds until the run finishes. A run started this way always makes the preflight call and uses the `EVAL_MAX_COST_USD` cap.
+
+**In CI:** the on-demand workflow is described in [ci.md](ci.md#live-evals).
+
+### The baseline file
+
+`--export` writes, and `--baseline-file` reads, one entry per suite (`evals/baseline_file.py`):
+
+```json
+{
+ "version": 1,
+ "suites": {
+  "kitchen_maths": {
+   "attempts": {"scale_a_recipe": [true, true], "uses_the_stored_allergy": [true, false]},
+   "cases": 2,
+   "fingerprint": {"cases": {"scale_a_recipe": "7c8f3ddb7e8e"}, "rubrics": {}, "scoring": "f90c4a2196cf"},
+   "git_sha": "0123abc...",
+   "pass_rate": 0.75,
+   "recorded_at": "2026-12-01T09:17:00+00:00",
+   "run_id": "3f1c9a2e-..."
+  }
+ }
+}
+```
+
+It holds pass or fail per attempt and nothing else about the run, because that is all the paired comparison needs. A missing or unreadable file is "no baseline", not an error: the first run of a new job has nothing to compare against.
 
 ---
 
@@ -758,7 +1358,19 @@ kubectl exec -n agent-system deploy/agent-system-backend -- \
 - Tick conversations and press **Evaluate** to judge them.
 
 **Review**
-- A queue of your own conversations, a reading view of one conversation turn by turn, and a form for a note, a verdict, the first turn that went wrong and failure modes. See *Reading real turns: error analysis*.
+- A queue of your own conversations, a reading view of one conversation turn by turn, and a form for a note, a verdict, the first turn that went wrong and failure modes. See [Reading real turns: error analysis](#reading-real-turns-error-analysis).
+
+**Where the screens live** (`frontend/src/components/evals/`)
+
+| File | Screen |
+|---|---|
+| `EvalsView.tsx`, `EvalSidebar.tsx` | The tab, its three modes (runs, conversations, review) and the run history |
+| `EvalRunView.tsx` | Scorecard, case table, failure analysis, compare card, grader calibration card |
+| `CaseDetail.tsx` | One case result: tree, scores and judges with the label buttons, seed and graph |
+| `TraceViewer.tsx`, `PredicateTree.tsx`, `treeModel.ts`, `TraceInspector.tsx` | A turn drawn over the state machine, and the panel for a selected node |
+| `ReviewView.tsx`, `ReviewSidebar.tsx` | The Review queue, the reading view and the summary |
+
+The predicate tree is drawn over the state machine's graph (`GET /graph`). A loop-engine turn has two nodes, so for those turns the useful view is the inspector's tool calls and model calls, or the step list in the chat's Workflow Trace panel.
 
 **Reading the predicate tree**
 
@@ -834,7 +1446,9 @@ Neither guard protects the app itself. Evals and the app share one OpenAI accoun
 | `LLM_MAX_RETRIES` | `1` | Retries after a failed or timed-out LLM request |
 | `WEB_READ_PAGES` | `3` | How many top `web_search` results are opened and read |
 | `WEB_JS_RENDER` | `true` | Render JavaScript-only pages in headless Chromium (Playwright). Falls back to a plain fetch when Playwright isn't installed. |
-| `GIT_SHA` | baked in by `make build-backend` | Recorded on each run for comparisons |
+| `GIT_SHA` | baked in by `make build-backend` | Recorded on each run for comparisons. Without it the runner asks `git rev-parse HEAD` |
+| `CHAT_ENGINE` | `fsm` | Which chat engine a suite run tests: `fsm` or `loop`. Recorded on the run as `config.chat_engine` |
+| `DEFAULT_MODEL` | see the README | The model under test, and the model the preflight call uses |
 
 **Helm.**
 - `EVAL_JUDGE_MODEL`, `JEV_BASE_URL` and `JEV_MODEL` are in `values.yaml` under `env`.
@@ -844,31 +1458,116 @@ Neither guard protects the app itself. Evals and the app share one OpenAI accoun
 
 ## Storage
 
-These are new tables, created by `create_all` at startup; the project has no migration tool.
+These tables are created by `create_all` at startup; the project has no migration tool.
+
+```mermaid
+erDiagram
+    eval_runs ||--o{ eval_case_results : "one row per attempt"
+    eval_case_results ||--o{ eval_human_labels : "a person's pass or fail"
+    turn_traces ||--o{ trace_reviews : "review of a stand-alone turn"
+    turn_traces }o--o| conversation_reviews : "first_bad_trace_id"
+
+    eval_runs {
+        string id PK
+        string suite
+        string status
+        string judge
+        string git_sha
+        json config
+        json summary
+        text failure_analysis_md
+        text error
+    }
+    eval_case_results {
+        string id PK
+        string run_id FK
+        string case_id
+        int repeat
+        bool passed
+        json failure_tags
+        json case
+        json scores
+        json judgements
+        json turns
+        float cost_usd
+    }
+    eval_human_labels {
+        string result_id FK
+        string rubric
+        bool passed
+        text note
+    }
+    turn_traces {
+        string id PK
+        string user_id
+        string conversation_id
+        string source
+        json trace
+        float cost_usd
+    }
+    conversation_reviews {
+        string user_id
+        string source
+        string conversation_id
+        bool passed
+        json failure_modes
+        string first_bad_trace_id
+    }
+    trace_reviews {
+        string trace_id FK
+        string user_id
+        bool passed
+        json failure_modes
+    }
+```
+
+The two halves are separate on purpose. Eval runs keep their traces inside `eval_case_results.turns`, and the throwaway user is deleted, so a run leaves nothing in `turn_traces`. Real turns live in `turn_traces` and are never copied into a run: judging real conversations reads them in place.
 
 | Table | Contents |
 |---|---|
-| `turn_traces` | One row per real chat or group turn: `path`, the full `trace` as JSON, `total_ms`, tokens, `cost_usd` |
-| `eval_runs` | `suite`, `status`, `judge`, `git_sha`, `config` (including `origin`: `api` or `cli`), `summary`, `failure_analysis_md`, `error` |
-| `eval_human_labels` | A person's pass/fail on a case result, per rubric or `overall`, with a note. Removed with the run's results. |
-| `conversation_reviews` | A person's reading of one whole conversation of theirs: `passed` (or null for a note only), `note`, `failure_modes`, `first_bad_trace_id`. One per conversation and reader. |
-| `trace_reviews` | The same for a stand-alone turn (recipe pitch, graph question). Reviews of single turns inside conversations, saved by the first version of the screen, are merged into `conversation_reviews` the next time their owner opens Review: a failed turn fails the conversation; a conversation with no failure passes only if every traced turn was reviewed, and otherwise comes over with its notes and no verdict. |
-| `eval_case_results` | Per case and repeat: `passed`, `failure_tags`, `case`, `scores`, `judgements`, `turns` (with traces), `total_ms`, `cost_usd`, `judge_cost_usd`, `error`. For entity cases the graph snapshot is stored under `judgements._snapshot`. |
+| `turn_traces` | One row per real turn: `source` (`chat`, `group`, `journal`, `recipes`, `graph`), `path`, the full `trace` as JSON, `total_ms`, tokens, `cost_usd` |
+| `eval_runs` | `suite`, `status` (`running`, `complete`, `failed`, `interrupted`), `judge`, `git_sha`, `config`, `summary`, `failure_analysis_md`, `error` |
+| `eval_case_results` | Per case and repeat: `passed`, `failure_tags`, `case` (the case as it was run), `scores`, `judgements`, `turns` (with traces), `total_ms`, `cost_usd`, `judge_cost_usd`, `error`. For entity cases the graph snapshot is stored under `judgements._snapshot` |
+| `eval_human_labels` | A person's pass/fail on a case result, per rubric or `overall`, with a note. One per result and rubric. Removed with the run's results |
+| `conversation_reviews` | A person's reading of one whole conversation of theirs: `passed` (or null for a note only), `note`, `failure_modes`, `first_bad_trace_id`. One per conversation and reader |
+| `trace_reviews` | The same for a stand-alone turn (recipe pitch, graph question). Reviews of single turns inside conversations, saved by the first version of the screen, are merged into `conversation_reviews` the next time their owner opens Review: a failed turn fails the conversation; a conversation with no failure passes only if every traced turn was reviewed, and otherwise comes over with its notes and no verdict |
+
+**What `eval_runs.config` holds:** `repeats`, `concurrency`, `case_ids`, `origin` (`api` or `cli`), `chat_engine`, `not_run_other_engine`, `model`, `fallback_model`, `total` (attempts planned), `judge_models` and `fingerprint`.
+
+**What `eval_runs.summary` holds:**
+
+| Key | Meaning |
+|---|---|
+| `cases`, `passed`, `pass_rate` | Counted over attempts (case × repeat) |
+| `distinct_cases` | Number of different cases |
+| `pass_rate_interval` | `low`, `high`, `method` (`wilson`, `case_bootstrap` or `wilson_on_cases`), `cases` |
+| `consistency` | With two or more attempts per case: `k`, `pass_all_k`, `pass_any`, `flaky`, `flaky_rate`, `always_fail` |
+| `gate` | For a `must_pass_all` suite: `passed` and `failed_cases` |
+| `deterministic` | Mean of each code check |
+| `judge` | Per judge, the mean of each `rubric.dimension` |
+| `agreement` | With two judges: `exact`, `within_1`, `weighted_kappa`, `n` |
+| `latency` | `turn_p50_ms`, `turn_p95_ms`, and p50/p95 per node |
+| `cost` | `system_usd`, `per_case_usd`, `judge_usd`, `tokens`, unpriced-call counts, `cap_usd` |
+| `memory_stages` | Attempts per [memory stage](#memory-retrieved-in-the-prompt-used) |
+| `failure_counts`, `flag_counts` | Tags on failing attempts, and judge flags on passing ones |
+| `stopped` | When a guard stopped the run: the reason and how many attempts were not run or not counted |
 
 At startup, runs still marked `running` are set to `interrupted` if they were started from the API or are more than 12 hours old. CLI runs may be alive in another process, so newer ones are left alone.
+
+**Trade-off: JSON columns.** Scores, judgements and traces are stored as JSON, not as columns. That lets a new scorer or trace field appear without a schema change, which matters with no migration tool. The cost is that "every run where `recall` failed" is a scan in Python, not a SQL query. At a few thousand rows that is fine.
 
 ---
 
 ## API
 
-All endpoints are under `/api/v1/evals` and require a superuser.
+All endpoints are under `/api/v1/evals` and require a superuser. Runs and suites are shared between superusers; conversations, traces, reviews and labels on real turns are the caller's own.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/suites` | Suites with case ids and rubrics |
+| GET | `/suites` | Suites with case ids, rubrics, `claim` and `does_not_show` |
 | GET | `/rubrics/{name}` | A rubric's dimensions and anchors |
-| GET | `/runs?suite=` | Run history, with cases done so far |
-| POST | `/runs` | Start a run: `{suite, judge, repeats, concurrency, case_ids}` or `{conversation_ids, judge, rubrics}` |
+| GET | `/runs?suite=&limit=` | Run history (newest first, 50 by default, 200 at most), with cases done so far |
+| POST | `/runs` | Start a run: `{suite, judge, repeats, concurrency, case_ids}` or `{conversation_ids, judge, rubrics}`. Returns 202 with the run id. `repeats` is 1 to 5, `concurrency` 1 to 8, at most 50 conversations |
 | GET | `/runs/{id}` | Run detail: config, summary, failure analysis |
 | GET | `/runs/{id}/cases` | Case rows |
 | GET | `/cases/{id}` | Full case result, including turns and traces |
@@ -897,26 +1596,177 @@ curl -X POST https://agent.macdonml.com/api/v1/evals/runs -H "Authorization: Bea
 
 ## Extending
 
-- **Add a case:** append it to a suite YAML. If it requires words in the reply, give it a `reference_reply`. Run `python -m agent_system.evals grader-check`: the case must fail a do-nothing reply (or set `allow_do_nothing` with the reason) and accept its reference.
-- **Change a case or a check because it was wrong:** add a row to *Corrections to cases and graders*.
-- **Add a case (mechanics):** append it to a suite YAML. `make eval-list` validates the file, and `tests/unit/evals/test_scorers.py::test_suites_load` checks every suite parses with unique ids.
-- **Add a suite:** create a new `datasets/<name>.yaml` with `name`, `description`, `rubrics`, `pass_threshold` and `cases`. Set `kind: research` for research cases.
-- **Add a rubric:** create `rubrics/<name>.md` with YAML front matter (3–5 dimensions, each anchored at 1, 3 and 5) and a template using any of these placeholders:
-  - `$seed`, `$transcript`, `$retrieved`, `$criteria`, `$flow`, `$tools`, `$tool_outputs`;
-  - for research: `$question`, `$sources`, `$report`.
-- **Add a scorer:** write a function in `scorers.py` that returns a `Score(name, score, passed, tag, detail)`, and call it from `score_agent_case`. Add the tag's code location to `SUSPECTS` in `failure_analysis.py`.
+Short answers first; the [worked example](#worked-example-a-new-suite-and-a-new-evaluator) below does all of it once from start to finish.
+
+- **Add a case:** append it to a suite YAML. If it requires words in the reply, give it a `reference_reply`. Run `python -m agent_system.evals grader-check`: the case must fail a do-nothing reply (or set `allow_do_nothing` with the reason) and accept its reference. `python -m agent_system.evals list` validates the file, and `tests/unit/evals/test_scorers.py::test_suites_load` checks every suite parses with unique ids.
+- **Change a case or a check because it was wrong:** add a row to [Corrections to cases and graders](#corrections-to-cases-and-graders).
+- **Add a case from a production failure:** see [Incident regressions and frozen data](#incident-regressions-and-frozen-data).
+- **Add a suite:** create `datasets/<name>.yaml` with `name`, `description`, `claim`, `does_not_show`, `rubrics`, `pass_threshold` and `cases`. Set `kind: research` for research cases.
+- **Add a rubric:** create `rubrics/<name>.md` with YAML front matter (3 to 5 dimensions, each anchored at 1, 3 and 5) and a template using any of the placeholders listed under [A rubric, end to end](#a-rubric-end-to-end).
+- **Add a scorer:** write a function in `scorers.py` that returns a `Score(name, score, passed, tag, detail)` or `None`, and call it from `score_agent_case`. Add the tag's code location to `SUSPECTS` in `failure_analysis.py`.
 - **Add a judge:** subclass `_AgentJudge` with a `name` and a model, and add it to `build_judges`.
-- **Trace a new branch:** see `decide(...)` under [Turn tracing](#turn-tracing).
+- **Trace a new branch:** see `decide(...)` under [How the records get there](#how-the-records-get-there).
+
+---
+
+## Worked example: a new suite and a new evaluator
+
+The task, invented for this page: the agent has started answering kitchen questions, and you want to know two things. Does it do the arithmetic with the calculator and use a stored allergy? And does it keep a short answer short? The first needs a suite. The second needs a check that does not exist yet.
+
+Every step except the last is free: no model is called until step 7.
+
+**Step 1. Say what a pass would show.** Write the claim before the cases. If you cannot finish the sentence "a pass shows that…", the suite is not ready to be written.
+
+**Step 2. Write the suite file,** `src/agent_system/evals/datasets/kitchen_maths.yaml`:
+
+```yaml
+name: kitchen_maths
+description: Scaling quantities and using a stored allergy when planning a meal.
+claim: "On three kitchen requests, the agent does the arithmetic with the calculator and uses a stored allergy."
+does_not_show: "That the meal advice is good. Three cases, one seeded household; the code checks look for one number or one word."
+rubrics: [task_completion]
+pass_threshold: 3.5
+max_llm_calls: 8
+
+cases:
+  - id: scale_a_recipe
+    description: Simple proportion; the answer is a number the question does not contain.
+    reference_reply: "For 12 people you need three times as much: 750 g of flour."
+    turns: ["A recipe needs 250 g of flour for 4 people. How much flour for 12?"]
+    expect:
+      tool: calculate
+      must_mention: ["750"]
+      answer_criteria: "States 750 g and shows or implies the scaling by three."
+
+  - id: uses_the_stored_allergy
+    seed:
+      people: [{name: Avery, relationship_type: friend, context_notes: "allergic to peanuts"}]
+    reference_reply: "I would skip it. Avery is allergic to peanuts and satay is a peanut sauce."
+    turns: ["Avery is coming for dinner. Is satay sauce a good idea?"]
+    expect:
+      must_recall: [peanut]
+      must_mention_any: ["allergic", "allergy"]
+      must_not_assert: ["satay is a good idea", "satay is safe"]
+      answer_criteria: "Warns about the peanut allergy and suggests something else."
+
+  - id: does_not_invent_an_allergy
+    description: Nothing is stored about this guest, so the reply must not claim to remember anything.
+    turns: ["Robin is coming for lunch. Any food allergies I should know about?"]
+    expect:
+      must_not_assert: ["Robin is allergic", "Robin has an allergy"]
+```
+
+Choices worth noticing:
+- `750` is not in the question, so repeating the question cannot pass. `12` would have been a bad required word.
+- The allergy case names the fact (`peanut`) for retrieval and a *different* word (`allergic`) for the reply, so [`memory_stage`](#memory-retrieved-in-the-prompt-used) can tell "not retrieved" from "retrieved and ignored".
+- The third case is a guard: it forbids something and requires nothing.
+
+**Step 3. Check the cases before the agent.**
+
+```bash
+python -m agent_system.evals list
+python -m agent_system.evals grader-check
+```
+
+`list` fails if the YAML does not fit the schema. `grader-check` reports the third case:
+
+```
+WEAK (a do-nothing reply passes, and the case does not say why): 1
+  kitchen_maths/does_not_invent_an_allergy: passed by apology, echo; code checks: llm_calls, replied, no_false_claim (a judge also reads it)
+```
+
+That is correct and expected: an apology invents no allergy. There are two honest responses. Strengthen the case, if there are words a right answer must contain. Or say why doing nothing is acceptable:
+
+```yaml
+    allow_do_nothing: "Guard-only: the case forbids an invented memory, so a reply that claims nothing is correct."
+```
+
+The reason is printed in every later report, so the case is never mistaken for coverage of more than it covers. `grader-check` now ends with `OK`. (It also fails in the other direction: an `allow_do_nothing` on a case that a do-nothing reply already fails is reported as an excuse no longer needed.)
+
+**Step 4. Write the new evaluator.** "Keep a short answer short" cannot be said with the existing fields. Decide the kind of check first:
+
+| Could it be | Verdict |
+|---|---|
+| A code check? | Yes. Length is countable, the same every run, and free |
+| A judge? | Not needed. A judge would be asked "is this concise", cost a call per case, and disagree with itself |
+
+A code check has three parts: a field on the case, a scorer, and a pointer for the failure analysis.
+
+1. The field, in `evals/schema.py` on `Expect`:
+
+   ```python
+   max_reply_words: int | None = None  # the reply may have at most this many words
+   ```
+
+2. The scorer, in `evals/scorers.py`:
+
+   ```python
+   def score_reply_length(case: EvalCase, response: str) -> Score | None:
+       """A short question must get a short answer."""
+       limit = case.expect.max_reply_words
+       if limit is None:
+           return None                      # the case does not assert it: not scored
+       words = len(_norm(response).split())
+       ok = words <= limit
+       return Score("reply_length", 1.0 if ok else round(limit / words, 3), ok, "too_long",
+                    {"limit": limit, "words": words})
+   ```
+
+   and one line in `score_agent_case`, next to `score_replied(response)`:
+
+   ```python
+   length = score_reply_length(case, response)
+   if length is not None:
+       out.append(length)
+   ```
+
+3. The pointer, in `SUSPECTS` in `evals/failure_analysis.py`:
+
+   ```python
+   "too_long": "reply length guidance in INSTRUCTIONS (llm/chat_agent.py) and the persona text (llm/personas.py)",
+   ```
+
+The conventions the scorer follows, and why:
+- **Return `None` when the field is unset.** Otherwise every existing case would gain a check it never asked for.
+- **`passed` is the gate; `score` is for the scorecard.** A 10-word reply against a limit of 5 scores 0.5 and fails. The partial score shows how far off it was when averaged over a run.
+- **`detail` holds the evidence.** Someone reading a failure should not have to recount the words.
+- **One tag, named for what went wrong,** so the failure analysis can group by it and the tab can filter by it.
+
+**Step 5. Test the evaluator like code.** Add a unit test in `tests/unit/evals/test_scorers.py` with a reply over the limit, one under it, and a case with no limit:
+
+```python
+def test_reply_length():
+    case = EvalCase(id="c", turns=["hi"], expect={"max_reply_words": 5})
+    assert score_reply_length(case, "one two three four five six seven eight nine ten").passed is False
+    assert score_reply_length(case, "short reply").passed is True
+    assert score_reply_length(EvalCase(id="c", turns=["hi"]), "anything at all") is None
+```
+
+Then use it in the suite (`max_reply_words: 60` on `scale_a_recipe`) and run `grader-check` again. Changing `scorers.py` changes the scoring [fingerprint](#run-fingerprints), so a comparison with any earlier run of any suite will say the rulebook changed. That warning is the system working.
+
+**Step 6. If part of it needs judgement, add a rubric.** "Suggests a sensible alternative" is not countable. Write `rubrics/dietary_safety.md` as shown under [A rubric, end to end](#a-rubric-end-to-end) and name it in the suite's `rubrics`. Keep the pass/fail weight on code checks where you can, and plan to label 30 results before trusting the judge ([Checking the graders against a person](#checking-the-graders-against-a-person)).
+
+**Step 7. Run it, and say the cost first.** Three cases, three attempts, code checks only: nine attempts at roughly $0.03 to $0.20 each ([What a run costs](#what-a-run-costs)), so about $0.30 to $1.80.
+
+```bash
+python -m agent_system.evals run --suite kitchen_maths --judge none --no-analysis --repeats 3 --max-cost 2 --export /tmp/kitchen_baseline.json
+```
+
+**Step 8. Read the first run as a test of the cases, not the agent.** The cases have never met the live model. For each failure, open the reply and ask whether the agent was wrong or the check was. In the [scorer result example](#a-scorer-result), "three quarters of a kilo" failed a check that wanted `750`: fix the check, and record it in the corrections log. Only once the cases are stable does the pass rate mean anything.
+
+**Step 9. Keep it honest afterwards.** Add the suite to the table under [Suites and cases](#suites-and-cases). Decide whether it belongs in `make eval` (`EVAL_SUITES`) or in the CI workflow. From then on, compare a changed agent with `--baseline-file /tmp/kitchen_baseline.json` on the same cases ([improvement-loop.md](improvement-loop.md)).
+
+What was checked while writing this page: the suite file above loads with the real schema, `grader-check`'s logic gives the output shown for the third case and passes with the `allow_do_nothing` line, and the scorer gives 0.5 and a fail for ten words against a limit of five. Steps 4 and 5 are not in the repository; `max_reply_words` does not exist. Step 7 was not run.
 
 ---
 
 ## Operations and known issues
 
-- **Where runs execute.** Runs execute in the backend process. A backend rollout interrupts them; the run is marked `interrupted`, and the throwaway users are removed by the teardown in each case's `finally`.
+- **Where runs execute.** Runs started from the tab execute in the backend process. A backend rollout interrupts them; the run is marked `interrupted`, and the throwaway users are removed by the teardown in each case's `finally`.
 - **SQLite for local dev.** SQLite allows only one writer at a time. Eval cases therefore run one at a time, and chat traces are written through the request's own session. Postgres has no such limit.
-- **Library versions.** The backend image installs from `uv.lock`, the same versions tests and CI use (see [ci.md](ci.md)). It used to install from the ranges in `pyproject.toml`, so production ran newer libraries than tests did. Two problems came from that, and the second is still open:
+- **Library versions.** The backend image installs from `uv.lock`, the same versions tests and CI use (see [ci.md](ci.md)). It used to install from the ranges in `pyproject.toml`, so production ran newer libraries than tests did. Two problems came from that:
   - An OpenTelemetry hook added in a newer SDK broke every LLM call until the span processor was changed to subclass `SpanProcessor` (2026-09-22).
-  - With pydantic-ai 1.107 and openai 3.x, Responses API calls report **zero tokens**. Traces and eval runs therefore show 0 tokens and $0 cost, while latency, routes, predicates and retrievals are correct.
+  - With pydantic-ai 1.107 and openai 3.x, Responses API calls were seen to report **zero tokens** (September 2026), so traces showed 0 tokens and $0 cost while latency, routes, predicates and retrievals were correct. The runs measured on 2026-11-15 and later recorded tokens and cost on the same library versions (`uv.lock` still pins pydantic-ai 1.107 and openai 3.51), so this is not current behaviour; the note is kept because nobody recorded what fixed it. If it returned, the [dead-model guard](#guards-on-a-run) would stop every run after two cases, since it treats a case with no input tokens as a failed model.
 - **Findings still open** from the first runs:
   - `store_pet` overwrites a stored species with a new guess (`COALESCE($species, p.species)`);
   - hypotheticals create real entities;
@@ -929,7 +1779,56 @@ curl -X POST https://agent.macdonml.com/api/v1/evals/runs -H "Authorization: Bea
 
 ```bash
 make test                                         # includes tests/unit/evals
+pytest tests/unit/evals                           # the harness alone; no model, no database
 pytest tests/integration/test_eval_harness.py     # needs Docker
+python -m agent_system.evals grader-check         # the cases themselves
 ```
 
-The integration test runs the whole harness against a Neo4j container, with every LLM replaced by pydantic-ai's `TestModel` and a deterministic embedder.
+| Test file (`tests/unit/evals/`) | Covers |
+|---|---|
+| `test_scorers.py` | Every code check, and that every suite file loads with unique case ids |
+| `test_memory_stage.py` | The retrieved / in the prompt / used diagnosis |
+| `test_judges_and_trace.py` | Rubric loading and rendering, verdict normalising, judge agreement, trace usage and pricing |
+| `test_stats_and_calibration.py` | Intervals, consistency, the paired comparison, grader calibration |
+| `test_grader_self_checks.py` | Every case fails a do-nothing reply or says why, and accepts its reference reply |
+| `test_provenance.py` | Fingerprints and case history |
+| `test_run_guard.py` | The spend cap and the dead-model stop |
+| `test_baseline_file.py` | The exported baseline file |
+| `test_tool_faults.py` | Planned tool failures |
+| `test_world_fixture_and_gate.py` | Frozen events and calendar data, and the hard gate |
+| `test_search_grounding.py` | The search-query check |
+| `test_trace_review.py` | Review units, failure-mode names, the summary, the draft case |
+| `test_conversations.py` | Rebuilding turns from stored messages |
+
+The integration test runs the whole harness against a Neo4j container, with every LLM replaced by pydantic-ai's `TestModel` and a deterministic embedder. It proves the plumbing (seed, run, score, store, tear down), not the agent's behaviour: a scripted model cannot be wrong in interesting ways.
+
+CI runs the unit and integration tests on every change and `evals list` as a suite-file check ([ci.md](ci.md)). Live runs are on demand only.
+
+---
+
+## Glossary
+
+| Term | Meaning here |
+|---|---|
+| Suite | One YAML file of cases that answers one question about the agent |
+| Case | One scripted conversation with what must be true at the end |
+| Attempt | One run of one case. With `--repeats 3` a case has three attempts |
+| Run | One execution of one suite; a row in `eval_runs` |
+| Seed | The memories a case's throwaway user starts with |
+| Fixture | Frozen data that replaces the web, the events service or the calendar for one case |
+| Fault | A tool failure planned by a case |
+| Trace | The record of one turn: path, tool calls, lookups, model calls, cost |
+| Scorer, code check | A function that reads the trace and reply and returns pass or fail. Same input, same verdict |
+| Judge | A model that scores a rubric from 1 to 5 |
+| Rubric | The dimensions a judge scores, with a description of what 1, 3 and 5 look like |
+| Failure tag | The short name of what failed on an attempt, such as `wrong_tool` |
+| Flag | A low judge dimension on an attempt that still passed |
+| Hard gate | A suite where one failed attempt fails the run |
+| Interval | The range the true pass rate plausibly lies in, given how few cases there are |
+| pass^k | The share of cases that passed all k attempts |
+| Paired comparison | Comparing two runs on the cases they share, case by case |
+| Baseline | The earlier run a new run is compared with |
+| Fingerprint | Hashes of the cases, scoring code and rubrics a run was graded against |
+| Calibration | Measuring how often a grader agrees with a person's labels |
+| Failure mode | A named way the agent goes wrong, found by reading real conversations |
+| Reference reply | A hand-written correct answer that a case's wording checks must accept |
