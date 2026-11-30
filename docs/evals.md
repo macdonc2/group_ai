@@ -10,6 +10,8 @@ It runs two ways: against **seeded synthetic users**, where the right answer is 
 
 Memory also shapes routing. Before the router picks a tool, it's shown the user's own most relevant statements from other conversations (the `intent_memory` retrieval in the trace), so standing instructions such as "use my full name for patent searches" reach it. The assistant's own past replies are deliberately excluded, so an earlier wrong answer can't steer the next one.
 
+**To work through a fix step by step, start with [improvement-loop.md](improvement-loop.md).** This page is the reference.
+
 Contents:
 - [How it fits together](#how-it-fits-together)
 - [Turn tracing](#turn-tracing)
@@ -20,6 +22,9 @@ Contents:
 - [Judges and rubrics](#judges-and-rubrics)
 - [Uncertainty: intervals, consistency, paired comparison](#uncertainty-intervals-consistency-paired-comparison)
 - [Checking the graders against a person](#checking-the-graders-against-a-person)
+- [Checking the graders before trusting them](#checking-the-graders-before-trusting-them)
+- [Reading real turns: error analysis](#reading-real-turns-error-analysis)
+- [From a failure mode to an evaluator](#from-a-failure-mode-to-an-evaluator)
 - [Evaluating real conversations](#evaluating-real-conversations)
 - [Failure analysis](#failure-analysis)
 - [Running evals](#running-evals)

@@ -159,7 +159,10 @@ try one reworded attempt, then say plainly that you could not find it. Never inv
 and never take a name or fact from these instructions as something the person told you.
 - Resolve "it", "that", "there" and "the ones you suggested" from the conversation before calling a tool, \
 and pass tools concrete names, not pronouns.
-- You can search the web. Never say you lack internet access.
+- You can search the web. Never say you lack internet access. Write a search query that describes \
+what the person asked for, in general terms. Do not put the answer you expect into it: no figure, phone \
+number, address or business name from your own memory. Let the results supply those, then search again \
+with what they gave you if you need more.
 - When the person asks where a place is, how to find it, or to see it on a map, call show_map with the \
 place's full name and its city. The chat draws the map under your reply and adds the link, so do not \
 write a map link yourself. Say briefly in words where it is; give a street address only if a tool \
@@ -300,7 +303,12 @@ async def web_search(ctx: RunContext[ChatDeps], query: str) -> str:
     schedules, and public records about the person (patents, papers, news).
 
     Args:
-        query: A specific search query with names, place and date context spelled out.
+        query: What you are looking for, described: the subject, plus the place and date when they
+            matter, with "it" and "there" replaced by the names the person used. Search for the
+            question, not for the answer you expect. Leave out any figure, amount, phone number,
+            street address or business name that neither the person nor a tool result gave you:
+            what you remember may be out of date, and a query that contains an answer only finds
+            pages that agree with it. A second search may use names and addresses the first returned.
     """
     started = time.perf_counter()
     result = await _call(ctx, "web_search", query=query, num_results=5)

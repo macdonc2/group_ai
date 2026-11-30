@@ -310,6 +310,17 @@ class TestHistory:
         assert "source of record" in INSTRUCTIONS
         assert "do not withdraw" in INSTRUCTIONS
 
+    def test_the_prompt_and_the_search_tool_say_to_search_for_the_question_not_the_answer(self):
+        """The fix for the failure mode `search_query_includes_llm_answer` (docs/improvement-loop.md).
+        Both places carry it: the tool's own description is what the model reads when it writes the query."""
+        from agent_system.adapters.outbound.llm import chat_agent
+
+        assert "Do not put the answer you expect into it" in chat_agent.INSTRUCTIONS
+        described = " ".join((chat_agent.web_search.__doc__ or "").split())
+        assert "Search for the question, not for the answer you expect" in described
+        assert "neither the person nor a tool result gave you" in described
+        assert "names, place and date context spelled out" not in described      # the wording that invited it
+
     def test_bounded_by_a_token_budget_and_opens_with_a_user_turn(self):
         many = [_msg("assistant", "orphan")] + [_msg("user" if i % 2 else "assistant", "y" * 9000) for i in range(30)]
         history = build_history(many, "new question", token_budget=10000, per_message_tokens=1000)
