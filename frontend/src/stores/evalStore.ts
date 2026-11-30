@@ -11,7 +11,7 @@ import type {
   TracedConversation,
 } from '../types';
 
-export type EvalSidebarMode = 'runs' | 'conversations';
+export type EvalSidebarMode = 'runs' | 'conversations' | 'review';
 
 interface EvalState {
   mode: EvalSidebarMode;

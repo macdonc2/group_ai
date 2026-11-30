@@ -1,0 +1,107 @@
+import { create } from 'zustand';
+import { api } from '../lib/api';
+import type { ReviewOrder, ReviewQueue, ReviewShow, ReviewSummary, ReviewTrace } from '../types';
+
+/** Trace review: the queue of the person's own turns, the open one, and the failure-mode counts. */
+interface ReviewState {
+  show: ReviewShow;
+  order: ReviewOrder;
+  source: string;
+  mode: string; // only reviews carrying this failure mode; '' for any
+  queue: ReviewQueue | null;
+  summary: ReviewSummary | null;
+  selectedId: string | null;
+  detail: ReviewTrace | null;
+  saving: boolean;
+  error: string | null;
+
+  load: () => Promise<void>;
+  setFilter: (patch: Partial<Pick<ReviewState, 'show' | 'order' | 'source' | 'mode'>>) => Promise<void>;
+  select: (id: string | null) => Promise<void>;
+  save: (body: { passed: boolean | null; note: string; failure_modes: string[] }, thenNext: boolean) => Promise<boolean>;
+  renameMode: (old: string, next: string) => Promise<void>;
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export const useReviewStore = create<ReviewState>()((set, get) => ({
+  show: 'unreviewed',
+  order: 'random',
+  source: '',
+  mode: '',
+  queue: null,
+  summary: null,
+  selectedId: null,
+  detail: null,
+  saving: false,
+  error: null,
+
+  load: async () => {
+    const { show, order, source, mode } = get();
+    try {
+      const [queue, summary] = await Promise.all([
+        api.evals.reviewQueue({ show, order, source: source || undefined, mode: mode || undefined }),
+        api.evals.reviewSummary(),
+      ]);
+      set({ queue, summary, error: null });
+    } catch (e) {
+      set({ error: message(e) });
+    }
+  },
+
+  setFilter: async (patch) => {
+    set(patch);
+    await get().load();
+  },
+
+  select: async (id) => {
+    set({ selectedId: id, detail: null });
+    if (!id) return;
+    try {
+      const detail = await api.evals.reviewTrace(id);
+      if (get().selectedId === id) set({ detail, error: null });
+    } catch (e) {
+      set({ error: message(e) });
+    }
+  },
+
+  save: async (body, thenNext) => {
+    const { selectedId, queue } = get();
+    if (!selectedId) return false;
+    set({ saving: true });
+    try {
+      const { review } = await api.evals.saveReview(selectedId, body);
+      // The row stays where it is in the list (now marked), so "next" means the next row down
+      // and the reader's place is not lost; the list is re-filtered on the next load.
+      const items = (queue?.items ?? []).map((item) => (item.id === selectedId ? { ...item, review } : item));
+      set({ queue: queue ? { ...queue, items } : queue, error: null });
+      const detail = get().detail;
+      if (detail?.id === selectedId) set({ detail: { ...detail, review } });
+      api.evals.reviewSummary().then((summary) => set({ summary })).catch(() => undefined);
+      if (thenNext) {
+        const at = items.findIndex((item) => item.id === selectedId);
+        const next = items.slice(at + 1).find((item) => !item.review) ?? null;
+        await get().select(next ? next.id : null);
+        if (!next) await get().load();
+      }
+      return true;
+    } catch (e) {
+      set({ error: message(e) });
+      return false;
+    } finally {
+      set({ saving: false });
+    }
+  },
+
+  renameMode: async (old, next) => {
+    try {
+      await api.evals.renameFailureMode(old, next);
+      if (get().mode === old) set({ mode: '' });
+      await get().load();
+      const { selectedId } = get();
+      if (selectedId) await get().select(selectedId);
+    } catch (e) {
+      set({ error: message(e) });
+    }
+  },
+}));

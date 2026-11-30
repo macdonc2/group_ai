@@ -18,6 +18,12 @@ import type {
   EvalRunDetail,
   EvalCaseRow,
   EvalCaseDetail,
+  ReviewOrder,
+  ReviewQueue,
+  ReviewShow,
+  ReviewSummary,
+  ReviewTrace,
+  TraceReview,
   FsmTopology,
   TracedConversation,
   ConversationTrace,
@@ -616,6 +622,18 @@ export const api = {
     graph: () => fetchApi<FsmTopology>('/evals/graph'),
     conversations: () => fetchApi<TracedConversation[]>('/evals/conversations'),
     conversationTraces: (id: string) => fetchApi<ConversationTrace[]>(`/evals/traces/conversation/${id}`),
+    reviewQueue: (q: { show: ReviewShow; order: ReviewOrder; source?: string; mode?: string }) => {
+      const params = new URLSearchParams({ show: q.show, order: q.order });
+      if (q.source) params.set('source', q.source);
+      if (q.mode) params.set('mode', q.mode);
+      return fetchApi<ReviewQueue>(`/evals/review/queue?${params}`);
+    },
+    reviewSummary: () => fetchApi<ReviewSummary>('/evals/review/summary'),
+    reviewTrace: (id: string) => fetchApi<ReviewTrace>(`/evals/review/traces/${id}`),
+    saveReview: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[] }) =>
+      fetchApi<{ review: TraceReview | null }>(`/evals/review/traces/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    renameFailureMode: (old: string, next: string) =>
+      fetchApi<{ old: string; new: string; changed: number }>('/evals/review/modes/rename', { method: 'POST', body: JSON.stringify({ old, new: next }) }),
   },
 
   updateCalendarSettings: async (settings: {

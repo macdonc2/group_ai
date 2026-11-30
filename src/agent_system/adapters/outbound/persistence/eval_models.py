@@ -93,3 +93,22 @@ class EvalHumanLabelModel(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     user_id: Mapped[str] = mapped_column(String(36))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TraceReviewModel(Base):
+    """A person's reading of one real turn: verdict, free-text note and named failure modes
+    (see evals/trace_review.py). One review per trace and reader."""
+
+    __tablename__ = "trace_reviews"
+    __table_args__ = (UniqueConstraint("trace_id", "user_id", name="uq_trace_review"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    trace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("turn_traces.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # None = noted, not yet judged
+    note: Mapped[str] = mapped_column(Text, default="")
+    failure_modes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

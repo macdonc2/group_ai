@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Play, RefreshCw, MessageSquare, ListChecks } from 'lucide-react';
+import { Play, RefreshCw, MessageSquare, ListChecks, ScanSearch } from 'lucide-react';
 import { cn, formatTimestamp, truncate } from '../../lib/utils';
 import { useEvalStore } from '../../stores/evalStore';
 import { StatusBadge } from './EvalRunView';
+import { ReviewSidebar } from './ReviewSidebar';
 
 function NewRunForm() {
   const { suites, startRun } = useEvalStore();
@@ -57,7 +58,7 @@ export function EvalSidebar({ onSelect }: { onSelect?: () => void }) {
   return (
     <div className="flex flex-col h-full">
       <div className="flex border-b border-slate-200 dark:border-slate-700 text-xs">
-        {([['runs', 'Eval runs', ListChecks], ['conversations', 'Conversations', MessageSquare]] as const).map(([m, label, Icon]) => (
+        {([['runs', 'Runs', ListChecks], ['conversations', 'Conversations', MessageSquare], ['review', 'Review', ScanSearch]] as const).map(([m, label, Icon]) => (
           <button
             key={m}
             onClick={() => setMode(m)}
@@ -100,6 +101,8 @@ export function EvalSidebar({ onSelect }: { onSelect?: () => void }) {
             })}
           </div>
         </>
+      ) : mode === 'review' ? (
+        <ReviewSidebar onSelect={onSelect} />
       ) : (
         <ConversationPicker onSelect={onSelect} />
       )}

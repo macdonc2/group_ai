@@ -5,6 +5,7 @@ from agent_system.adapters.outbound.persistence.eval_models import (
     EvalCaseResultModel,
     EvalHumanLabelModel,
     EvalRunModel,
+    TraceReviewModel,
     TurnTraceModel,
 )
 from agent_system.adapters.outbound.persistence.group_repositories import (
@@ -84,6 +85,7 @@ __all__ = [
     "ResearchFigureModel",
     "ResearchAudioModel",
     "TurnTraceModel",
+    "TraceReviewModel",
     "EvalHumanLabelModel",
     "EvalRunModel",
     "EvalCaseResultModel",

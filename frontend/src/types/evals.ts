@@ -313,3 +313,55 @@ export interface CalibrationReport {
   min_per_class: number;
   graders: GraderCalibration[];
 }
+
+// Trace review (evals/trace_review.py): a person reads real turns and names what went wrong.
+
+export interface TraceReview {
+  passed: boolean | null;
+  note: string;
+  failure_modes: string[];
+  updated_at?: string | null;
+}
+
+export interface ReviewQueueItem {
+  id: string;
+  source: string;
+  user_input: string;
+  error: string | null;
+  tools: string[];
+  total_ms: number | null;
+  cost_usd: number | null;
+  created_at: string | null;
+  review: TraceReview | null;
+}
+
+export interface ReviewQueue {
+  total: number;
+  window_traces: number;
+  items: ReviewQueueItem[];
+}
+
+export interface ReviewTrace {
+  id: string;
+  source: string;
+  conversation_id: string;
+  created_at: string | null;
+  trace: TurnTrace;
+  review: TraceReview | null;
+}
+
+export interface ReviewSummary {
+  reviewed: number;
+  passed: number;
+  failed: number;
+  undecided: number;
+  failed_without_mode: number;
+  modes: { mode: string; count: number; share_of_failed: number | null; sources: Record<string, number> }[];
+  reviews_since_new_mode: number;
+  settled_after: number;
+  settled: boolean;
+  sources: { source: string; traces: number; reviewed: number }[];
+}
+
+export type ReviewShow = 'unreviewed' | 'reviewed' | 'failed' | 'all';
+export type ReviewOrder = 'random' | 'recent';
