@@ -5,7 +5,7 @@ import type { ReviewOrder, ReviewShow } from '../../types';
 
 const select = 'rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1';
 
-/** The queue of the person's own turns to read, with filters. */
+/** The queue of the person's own conversations to read, with filters. */
 export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
   const { queue, summary, show, order, source, mode, selectedId, setFilter, select: open } = useReviewStore();
   const items = queue?.items ?? [];
@@ -43,12 +43,12 @@ export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
           </button>
         )}
         <p className="text-[11px] text-slate-500">
-          {queue ? `${queue.total} of ${queue.window_traces} turns from the last 30 days` : 'Loading…'}
+          {queue ? `${queue.total} of ${queue.window_units} conversations (${queue.window_turns} turns) from the last 30 days` : 'Loading…'}
           {queue && queue.total > items.length ? `, first ${items.length} shown` : ''}
         </p>
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
-        {queue && items.length === 0 && <p className="text-center text-xs text-slate-500 py-6 px-3">No turns match.</p>}
+        {queue && items.length === 0 && <p className="text-center text-xs text-slate-500 py-6 px-3">Nothing matches.</p>}
         {items.map((item) => {
           const active = item.id === selectedId;
           const review = item.review;
@@ -64,13 +64,14 @@ export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
                   {review?.passed === false && <X size={14} className={active ? '' : 'text-red-600'} />}
                   {review && review.passed === null && <StickyNote size={14} className={active ? '' : 'text-amber-600'} />}
                 </span>
-                <span className="text-sm line-clamp-2 break-words">{item.user_input || '(no input recorded)'}</span>
+                <span className="text-sm line-clamp-2 break-words">{item.title || '(no input recorded)'}</span>
               </div>
               <div className={cn('flex items-center gap-2 text-[11px] mt-1 pl-6', active ? 'opacity-85' : 'text-slate-500 dark:text-slate-400')}>
                 <span>{item.source}</span>
+                {item.kind === 'conversation' && <span>· {item.turns} {item.turns === 1 ? 'turn' : 'turns'}</span>}
                 {item.error && <span className={cn('inline-flex items-center gap-0.5', !active && 'text-red-600 dark:text-red-400')}><AlertTriangle size={11} /> {item.error}</span>}
-                {item.tools.length > 0 && <span>· {item.tools.length} tools</span>}
-                {item.created_at && <span className="ml-auto">{formatTimestamp(new Date(item.created_at + 'Z'))}</span>}
+                {item.tools > 0 && <span>· {item.tools} {item.tools === 1 ? 'tool' : 'tools'}</span>}
+                {item.last_at && <span className="ml-auto">{formatTimestamp(new Date(item.last_at + 'Z'))}</span>}
               </div>
               {review && review.failure_modes.length > 0 && (
                 <div className={cn('text-[11px] mt-1 pl-6 truncate', active ? 'opacity-85' : 'text-red-700 dark:text-red-300')}>{review.failure_modes.join(' · ')}</div>

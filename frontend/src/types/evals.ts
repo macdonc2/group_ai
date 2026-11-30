@@ -318,39 +318,52 @@ export interface CalibrationReport {
   graders: GraderCalibration[];
 }
 
-// Trace review (evals/trace_review.py): a person reads real turns and names what went wrong.
+// Trace review (evals/trace_review.py): a person reads their own real conversations and names
+// what went wrong. A unit is a whole conversation, or one stand-alone turn (recipe pitch, graph question).
 
 export interface TraceReview {
   passed: boolean | null;
   note: string;
   failure_modes: string[];
+  first_bad_trace_id?: string | null; // the first turn that went wrong, for a failed conversation
   updated_at?: string | null;
 }
 
 export interface ReviewQueueItem {
   id: string;
+  kind: 'conversation' | 'turn';
   source: string;
-  user_input: string;
+  title: string; // how the conversation opened
+  turns: number;
+  errors: number;
   error: string | null;
-  tools: string[];
-  total_ms: number | null;
+  tools: number;
   cost_usd: number | null;
-  created_at: string | null;
+  last_at: string | null;
   review: TraceReview | null;
 }
 
 export interface ReviewQueue {
   total: number;
-  window_traces: number;
+  window_units: number;
+  window_turns: number;
   items: ReviewQueueItem[];
 }
 
-export interface ReviewTrace {
+export interface ReviewTurn {
+  trace_id: string | null; // null for a chat turn from before tracing: text only
+  user: string;
+  response: string;
+  trace: TurnTrace | null;
+  created_at: string | null;
+}
+
+export interface ReviewUnit {
   id: string;
+  kind: 'conversation' | 'turn';
   source: string;
   conversation_id: string;
-  created_at: string | null;
-  trace: TurnTrace;
+  turns: ReviewTurn[];
   review: TraceReview | null;
 }
 
@@ -364,7 +377,7 @@ export interface ReviewSummary {
   reviews_since_new_mode: number;
   settled_after: number;
   settled: boolean;
-  sources: { source: string; traces: number; reviewed: number }[];
+  sources: { source: string; traces: number; reviewed: number }[]; // `traces` counts units
 }
 
 export type ReviewShow = 'unreviewed' | 'reviewed' | 'failed' | 'all';

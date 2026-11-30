@@ -83,6 +83,7 @@ def _turn(user_msg: Any, reply: Any, unmatched: list[Any]) -> dict[str, Any]:
         "user": user_msg.content,
         "response": reply.content if reply is not None else "",
         "trace": trace.trace if trace is not None else None,
+        "trace_id": trace.id if trace is not None else None,
         "tool_calls": (reply.tool_calls or []) if reply is not None else [],
         "at": user_msg.created_at.isoformat() if user_msg.created_at else None,
     }

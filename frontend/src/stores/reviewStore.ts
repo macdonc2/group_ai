@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
-import type { ReviewOrder, ReviewQueue, ReviewShow, ReviewSummary, ReviewTrace } from '../types';
+import type { ReviewOrder, ReviewQueue, ReviewShow, ReviewSummary, ReviewUnit } from '../types';
 
-/** Trace review: the queue of the person's own turns, the open one, and the failure-mode counts. */
+/** Trace review: the queue of the person's own conversations, the open one, and the failure-mode counts. */
 interface ReviewState {
   show: ReviewShow;
   order: ReviewOrder;
@@ -11,14 +11,14 @@ interface ReviewState {
   queue: ReviewQueue | null;
   summary: ReviewSummary | null;
   selectedId: string | null;
-  detail: ReviewTrace | null;
+  detail: ReviewUnit | null;
   saving: boolean;
   error: string | null;
 
   load: () => Promise<void>;
   setFilter: (patch: Partial<Pick<ReviewState, 'show' | 'order' | 'source' | 'mode'>>) => Promise<void>;
   select: (id: string | null) => Promise<void>;
-  save: (body: { passed: boolean | null; note: string; failure_modes: string[] }, thenNext: boolean) => Promise<boolean>;
+  save: (body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }, thenNext: boolean) => Promise<boolean>;
   renameMode: (old: string, next: string) => Promise<void>;
 }
 
@@ -38,15 +38,17 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
 
   load: async () => {
     const { show, order, source, mode } = get();
-    try {
-      const [queue, summary] = await Promise.all([
-        api.evals.reviewQueue({ show, order, source: source || undefined, mode: mode || undefined }),
-        api.evals.reviewSummary(),
-      ]);
-      set({ queue, summary, error: null });
-    } catch (e) {
-      set({ error: message(e) });
-    }
+    // Settled separately: a failed summary must not hide the queue, or the other way round.
+    const [queue, summary] = await Promise.allSettled([
+      api.evals.reviewQueue({ show, order, source: source || undefined, mode: mode || undefined }),
+      api.evals.reviewSummary(),
+    ]);
+    const failed = [queue, summary].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    set({
+      ...(queue.status === 'fulfilled' ? { queue: queue.value } : {}),
+      ...(summary.status === 'fulfilled' ? { summary: summary.value } : {}),
+      error: failed ? message(failed.reason) : null,
+    });
   },
 
   setFilter: async (patch) => {
@@ -58,7 +60,7 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
     set({ selectedId: id, detail: null });
     if (!id) return;
     try {
-      const detail = await api.evals.reviewTrace(id);
+      const detail = await api.evals.reviewUnit(id);
       if (get().selectedId === id) set({ detail, error: null });
     } catch (e) {
       set({ error: message(e) });

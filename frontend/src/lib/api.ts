@@ -22,7 +22,7 @@ import type {
   ReviewQueue,
   ReviewShow,
   ReviewSummary,
-  ReviewTrace,
+  ReviewUnit,
   TraceReview,
   FsmTopology,
   TracedConversation,
@@ -629,9 +629,9 @@ export const api = {
       return fetchApi<ReviewQueue>(`/evals/review/queue?${params}`);
     },
     reviewSummary: () => fetchApi<ReviewSummary>('/evals/review/summary'),
-    reviewTrace: (id: string) => fetchApi<ReviewTrace>(`/evals/review/traces/${id}`),
-    saveReview: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[] }) =>
-      fetchApi<{ review: TraceReview | null }>(`/evals/review/traces/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    reviewUnit: (id: string) => fetchApi<ReviewUnit>(`/evals/review/unit?id=${encodeURIComponent(id)}`),
+    saveReview: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }) =>
+      fetchApi<{ review: TraceReview | null }>(`/evals/review/unit?id=${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
     renameFailureMode: (old: string, next: string) =>
       fetchApi<{ old: string; new: string; changed: number }>('/evals/review/modes/rename', { method: 'POST', body: JSON.stringify({ old, new: next }) }),
   },

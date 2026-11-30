@@ -504,14 +504,24 @@ project built its evaluators first, so the Review screen exists to do it late.
 
 **The loop** (Evals tab, *Review*):
 
-1. Open a turn. The screen shows what was asked, what was answered, any error, each tool call
-   with its arguments and result, each lookup with what it found, and the full trace on demand.
+1. Open a conversation. The screen shows every turn in order: what was asked, what was
+   answered, any error, each tool call with its arguments and result, each lookup with what
+   it found, and the full trace on demand.
 2. Write a note in your own words. No categories yet.
-3. Mark it pass or fail. For a failure, give each thing that went wrong a short name: a
+3. Mark the conversation pass or fail. For a failure, mark the first turn that went wrong
+   ("Went wrong here first"), and give each thing that went wrong a short name: a
    *failure mode* such as "made-up address" or "ignored a saved memory". Reuse a name when the
    same thing recurs; names already in use are offered as chips.
 4. As the picture sharpens, rename and merge names on the summary screen.
 5. Stop when new turns stop producing new names.
+
+**The unit is the conversation, not the turn.** A follow-up ("make it 3 days a week") cannot
+be judged without what came before, and some failures exist only across turns: it forgot what
+was said two turns ago, it contradicted itself, it kept asking the same question. So a chat, a
+group chat or a day of journal messages is read whole and judged once. The first turn that
+went wrong is recorded because that turn, with the turns before it as context, is what
+becomes a regression case. A recipe pitch or a graph question is a one-shot request (their
+turns share a conversation id only as a storage bucket), so there the unit is the single turn.
 
 **What the code does** (`evals/trace_review.py`; no model reads anything):
 
@@ -521,9 +531,12 @@ project built its evaluators first, so the Review screen exists to do it late.
 | One spelling per failure mode (lower case, single spaces) | "Wrong tool" and "wrong  tool" must count as one | Near-synonyms still need a person to merge them |
 | A passing turn cannot carry failure modes | The counts are counts of failures | A "pass, but slow" observation goes in the note |
 | "Settled" after 20 reviews in a row with no new name | A stopping signal that needs no statistics | A rule of thumb. It says the reader stopped being surprised, not that nothing else fails |
-| A review belongs to one reader and one of their own turns | The turns are private conversations | No second reader, so no agreement measure between people |
+| A review belongs to one reader and one of their own conversations | They are private conversations | No second reader, so no agreement measure between people |
+| One verdict per conversation, plus the first bad turn | Matches how a person experiences it, and gives the turn to freeze as a case | A twelve-turn chat counts once, so the counts say how often a conversation goes wrong, not what share of turns are fine. Later failures in the same chat are only in the note |
+| A group chat shows only the reader's own turns | Other members' turns are stored under their accounts | The reader sees less context than they had at the time |
+| Chat turns from before tracing are shown as text | The stored messages are still the conversation | Nothing to inspect on those turns, and they cannot be marked as the first bad turn |
 
-**What the counts are not.** They describe the turns one person chose to read. They are not a
+**What the counts are not.** They describe the conversations one person chose to read. They are not a
 failure rate for the app: the sample is small, one person labelled it, and a turn that looked
 fine may still have been wrong in a way the trace does not show. Use them to rank work, then
 measure the top failure modes properly with a suite case or an evaluator.
@@ -631,7 +644,7 @@ kubectl exec -n agent-system deploy/agent-system-backend -- \
 - Tick conversations and press **Evaluate** to judge them.
 
 **Review**
-- A queue of your own traced turns, a reading view of one turn, and a form for a note, a verdict and failure modes. See *Reading real turns: error analysis*.
+- A queue of your own conversations, a reading view of one conversation turn by turn, and a form for a note, a verdict, the first turn that went wrong and failure modes. See *Reading real turns: error analysis*.
 
 **Reading the predicate tree**
 
@@ -724,7 +737,8 @@ These are new tables, created by `create_all` at startup; the project has no mig
 | `turn_traces` | One row per real chat or group turn: `path`, the full `trace` as JSON, `total_ms`, tokens, `cost_usd` |
 | `eval_runs` | `suite`, `status`, `judge`, `git_sha`, `config` (including `origin`: `api` or `cli`), `summary`, `failure_analysis_md`, `error` |
 | `eval_human_labels` | A person's pass/fail on a case result, per rubric or `overall`, with a note. Removed with the run's results. |
-| `trace_reviews` | A person's reading of one of their own real turns: `passed` (or null for a note only), `note`, `failure_modes`. One per trace and reader; removed with the trace. |
+| `conversation_reviews` | A person's reading of one whole conversation of theirs: `passed` (or null for a note only), `note`, `failure_modes`, `first_bad_trace_id`. One per conversation and reader. |
+| `trace_reviews` | The same for a stand-alone turn (recipe pitch, graph question). Reviews of single turns inside conversations, saved by the first version of the screen, are merged into `conversation_reviews` the next time their owner opens Review: a failed turn fails the conversation; a conversation with no failure passes only if every traced turn was reviewed, and otherwise comes over with its notes and no verdict. |
 | `eval_case_results` | Per case and repeat: `passed`, `failure_tags`, `case`, `scores`, `judgements`, `turns` (with traces), `total_ms`, `cost_usd`, `judge_cost_usd`, `error`. For entity cases the graph snapshot is stored under `judgements._snapshot`. |
 
 At startup, runs still marked `running` are set to `interrupted` if they were started from the API or are more than 12 hours old. CLI runs may be alive in another process, so newer ones are left alone.
@@ -748,9 +762,9 @@ All endpoints are under `/api/v1/evals` and require a superuser.
 | GET | `/history?suite=&last=&min_runs=` | Cases that always pass or always fail over the suite's newest complete runs |
 | PUT | `/cases/{id}/labels/{rubric}` | Set a human label: `{passed: true|false|null, note}`; `null` removes it. `rubric` is a rubric name or `overall` |
 | GET | `/calibration?suite=` | Agreement between each grader and the human labels |
-| GET | `/review/queue?show=&source=&mode=&order=` | The caller's traced turns to read, with any saved review. `order=random` is a fixed shuffle |
-| GET | `/review/traces/{id}` | One of the caller's turns with its full trace and review |
-| PUT | `/review/traces/{id}` | Save a review: `{passed: true|false|null, note, failure_modes}`; all empty removes it |
+| GET | `/review/queue?show=&source=&mode=&order=` | The caller's conversations (and stand-alone turns) to read, with any saved review. `order=random` is a fixed shuffle |
+| GET | `/review/unit?id=` | One conversation or stand-alone turn of the caller's: every turn in order with its trace, and the review |
+| PUT | `/review/unit?id=` | Save a review: `{passed: true|false|null, note, failure_modes, first_bad_trace_id}`; all empty removes it |
 | GET | `/review/summary` | Verdict counts, failure modes by frequency, coverage by feature |
 | POST | `/review/modes/rename` | Rename a failure mode across the caller's reviews: `{old, new}`; an existing name merges |
 | GET | `/graph` | Static FSM topology used by the tree |
