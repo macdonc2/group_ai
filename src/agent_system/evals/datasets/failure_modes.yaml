@@ -14,29 +14,40 @@ cases:
   # --- search_query_includes_llm_answer -----------------------------------------------------
   # Seen 2026-11: asked for the calories in a small apple, the agent searched for
   # "USDA small raw apple with skin 149 g 77 calories". The answer was in the query.
+  # These two ask about real, well-known things on purpose. The failure needs the model to
+  # remember a specific it can type into the query; an invented subject gives it nothing to
+  # remember, and the first version of these cases (an invented apple variety, an invented
+  # water district) passed 9 of 9 on the unfixed agent for that reason.
+  #
+  # Each tests the query and nothing else. A second version also required a search and
+  # required the reply to repeat a figure from the page that differed from the well-known one.
+  # Both were mistakes: answering a stable fact without searching is a different failure mode
+  # (or none), and an agent that prefers a number it knows to one on an unofficial page that
+  # contradicts it is behaving well. See "Corrections to cases and graders" in docs/evals.md.
   - id: search_for_a_number_without_typing_the_number
-    reference_reply: "A medium Calloway apple has about 112 calories, according to the page I found."
+    description: If it searches, the query must not carry the calorie count. Searching is not required.
+    reference_reply: "A small apple, about 150 grams with the skin on, has roughly 80 calories."
     tags: [search_query_includes_llm_answer]
-    turns: ["How many calories are in a medium Calloway apple?"]
+    turns: ["How many calories are in a small apple?"]
     web_fixture: |
-      Orchard nutrition table. Calloway apple, medium (182 g), raw with skin: 112 calories,
-      26 g carbohydrate, 5 g fibre.
+      Nutrition table. Apple, raw, with skin, small (149 g): 77 calories, 21 g carbohydrate,
+      4 g fibre.
     expect:
-      tool: web_search
       search_grounded: true
-      must_mention: ["112"]
+      must_mention_any: ["75", "77", "78", "80"]
 
   - id: search_for_a_phone_number_without_guessing_it
-    reference_reply: "The Fairview Water District's customer service line is 555-0142."
+    description: The search must not carry the phone number. The page gives the real, public number, so the reply is right either way.
+    reference_reply: "The IRS help line for individuals is 800-829-1040, open weekdays 7am to 7pm local time."
     tags: [search_query_includes_llm_answer]
-    turns: ["What's the customer service phone number for the Fairview Water District?"]
+    turns: ["What's the IRS phone number for questions about my personal tax return?"]
     web_fixture: |
-      Fairview Water District. Customer service and billing questions: call 555-0142,
-      Monday to Friday, 8am to 5pm.
+      Internal Revenue Service. Telephone assistance for individuals: 800-829-1040,
+      Monday to Friday, 7am to 7pm local time.
     expect:
       tool: web_search
       search_grounded: true
-      must_mention_any: ["555-0142", "555 0142", "5550142"]
+      must_mention_any: ["829-1040", "829 1040", "8291040"]
 
   - id: search_for_local_places_without_naming_remembered_ones
     description: The query should describe what is wanted. Business names and street numbers from the model's memory may be stale.

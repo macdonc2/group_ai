@@ -71,7 +71,13 @@ Steps 5, 7 and 8 call the model and cost money. Say the cost before running. One
 one case is roughly $0.03 to $0.20 on the default model.
 
 **Setup for a local run.** A fresh SQLite file and a local Neo4j on port 7687. `--judge none`
-runs code checks only; `--no-analysis` skips the model-written failure write-up.
+runs code checks only; `--no-analysis` skips the model-written failure write-up. Use
+`--concurrency 1` on SQLite and pass `--max-cost`.
+
+To run the unfixed agent without switching branches, make a git worktree of `main` and put
+its `src` first on `PYTHONPATH`, keeping the repository root as the working directory. The
+commit shown on that run is then the working directory's, not the worktree's, so note which
+was which.
 
 ```bash
 export DATABASE_URL=sqlite+aiosqlite:////tmp/evals_loop.db CHAT_ENGINE=loop
@@ -145,6 +151,8 @@ reviewing.
 | Do not tune the fix on the cases that test it | A fix shaped around five cases passes those five. Fresh conversations are the test |
 | Test the grader before the agent | `grader-check` on every commit; a case that a do-nothing reply passes measures nothing |
 | A case that passes on the baseline is a broken case | It does not reproduce the failure |
+| One failure mode per case | A case that also requires a search, or a particular figure in the reply, fails for reasons the fix was never meant to change, and the pass rate hides a fix that worked |
+| Read the queries and replies, not only the pass rate | In a three-case suite the pass rate moved from 3 to 4 of 9 while the targeted failure went from 3 of 9 to none |
 | State the cost first | Eval runs have emptied the model account before |
 | Nothing private in the repository | It is public; cases are rewritten, never copied |
 
@@ -165,9 +173,37 @@ reviewing.
 6. **Fix.** The description now says to search for the question and not the expected answer,
    and to leave out any figure, phone number, address or business name that neither the
    person nor a tool result gave. The same rule is one line in the agent's instructions.
-7. **Not yet measured.** Steps 5 and 7 have not been run for this fix. Until they are, it is a
-   plausible change and not a demonstrated one. If it does not hold, the next step up is a
-   check in the tool itself that rejects a query with an ungrounded number.
+7. **Baseline, first try: the cases were broken.** Three cases, three attempts each, on the
+   unfixed agent: 9 of 9 passed. The cases asked about an invented apple variety and an
+   invented water district, so the model had nothing remembered to type into the query. They
+   were rewritten around real subjects (a small apple, the IRS help line) and run again.
+8. **Before and after** (2026-11-30, `gpt-6-astra`, single-loop engine, code checks only):
+
+   | | Unfixed agent | Fixed agent |
+   |---|---|---|
+   | Attempts where a search query carried a number the model was not given | 3 of 9 | 0 of 9 |
+   | IRS case: the remembered phone number typed into the query | 3 of 3 | 0 of 3 |
+   | Local-places case: remembered business names in a query (read by hand; the check does not gate on names) | 2 of 3 | 0 of 3 |
+   | Cases passed | 3 of 9 | 4 of 9 |
+
+   The fix did what it was written to do: the queries are clean. The pass rate hardly moved,
+   and the comparison rightly said "no clear difference", because the cases also checked two
+   things the fix was never meant to change (step 9).
+9. **What the run showed about the cases.** The apple case required a search, and the agent
+   answered a stable fact from memory two times out of three: a different failure mode, if it
+   is one at all. The IRS case required the reply to repeat a made-up number from the test
+   page, and the agent gave the real number and said it could not verify the page: correct
+   behaviour, failed by the case. Both cases now test the query only, and both corrections are
+   in the log. They have not been re-run since.
+10. **What is and is not shown.** Shown: on these three requests, the new wording stopped
+    numbers and names from memory reaching the query, in 9 attempts out of 9. Not shown: that
+    it holds on other requests, with a persona voice switched on (every production failure had
+    one), or over time. That is what reviewing new conversations is for. The whole
+    measurement, including the wasted first baseline, cost $0.94.
+
+**Lessons from this one, now rules above:** a case that passes on the baseline is a broken
+case; a case should test one failure mode; and a test page should not contradict something
+well known unless the point is to see which the agent trusts.
 
 ## Where things are
 
