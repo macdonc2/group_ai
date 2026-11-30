@@ -7,6 +7,7 @@ from pydantic_ai.models.function import FunctionModel
 from agent_system.adapters.outbound.llm.chat_agent import ChatDeps, run_chat_loop
 from agent_system.adapters.outbound.llm.maps import (
     MAP_LINK_PREFIX,
+    MAX_MAPS_PER_REPLY,
     MapPlace,
     map_links_in,
     map_query,
@@ -67,9 +68,16 @@ def test_missing_link_is_added_and_a_present_one_is_not_repeated():
     assert with_map_links("No map asked for.", []) == "No map asked for."
 
 
-def test_at_most_three_maps_per_reply():
-    links = [MapPlace(place=f"Place {i}").link for i in range(5)]
-    assert len(map_links_in(with_map_links("Several.", links))) == 3
+def test_no_more_maps_than_the_cap_per_reply():
+    links = [MapPlace(place=f"Place {i}").link for i in range(MAX_MAPS_PER_REPLY + 2)]
+    assert len(map_links_in(with_map_links("Several.", links))) == MAX_MAPS_PER_REPLY
+
+
+def test_the_chat_ui_draws_as_many_maps_as_the_reply_may_carry():
+    from pathlib import Path
+
+    ui = (Path(__file__).parents[3] / "frontend/src/lib/maps.ts").read_text()
+    assert f"const MAX_MAPS = {MAX_MAPS_PER_REPLY};" in ui
 
 
 def _model(*replies):
@@ -113,3 +121,14 @@ async def test_added_link_reaches_a_streaming_client():
 
     assert "".join(sent) == out.response
     assert MapPlace(place="POST Houston").link in sent[-1]
+
+
+async def test_every_recommended_place_gets_a_map_and_a_call_past_the_cap_is_told_no():
+    places = [f"Venue {i}" for i in range(MAX_MAPS_PER_REPLY + 1)]
+    model = _model(*[ToolCallPart("show_map", {"place": p, "near": "Houston, TX"}) for p in places],
+                   TextPart("Here are some places."))
+    out = await run_chat_loop("Fun places near me?", deps=ChatDeps(user_id="u-1"), model=model)
+
+    assert len(map_links_in(out.response)) == MAX_MAPS_PER_REPLY
+    assert [s["ok"] for s in out.steps] == [True] * MAX_MAPS_PER_REPLY + [False]
+    assert "No map added" in out.steps[-1]["summary"]

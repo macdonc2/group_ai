@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 MAP_LINK_PREFIX = "https://www.google.com/maps/search/?api=1&query="
 MAX_PLACE_CHARS = 200
-MAX_MAPS_PER_REPLY = 3
+MAX_MAPS_PER_REPLY = 5  # the chat UI draws the same number (frontend/src/lib/maps.ts)
 
 _MAP_LINK = re.compile(re.escape(MAP_LINK_PREFIX) + r"[^\s)>\]\"'<]+")
 _VAGUE = {"it", "there", "here", "that", "this", "that place", "this place", "the place", "the venue", "home"}

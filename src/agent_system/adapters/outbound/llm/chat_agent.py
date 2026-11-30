@@ -51,7 +51,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import UsageLimits
 
 from agent_system.adapters.outbound.llm.failures import note_failure
-from agent_system.adapters.outbound.llm.maps import with_map_links
+from agent_system.adapters.outbound.llm.maps import MAX_MAPS_PER_REPLY, with_map_links
 from agent_system.adapters.outbound.llm.personas import persona_suffix
 from agent_system.adapters.outbound.telemetry import steps as loop_steps
 
@@ -610,7 +610,8 @@ async def calculate(ctx: RunContext[ChatDeps], expression: str) -> str:
 @chat_agent.tool
 async def show_map(ctx: RunContext[ChatDeps], place: str, near: str | None = None) -> str:
     """Show a place on a map in the chat. Use when the person asks where something is, how to
-    find it, or to see it on a map. The map appears under your reply.
+    find it, or to see it on a map. The map appears under your reply. One call shows one place:
+    when you recommend several places, call it once for each, up to five in one reply.
 
     Args:
         place: The place's full name or street address, e.g. "Shell Energy Stadium". Never a pronoun or a URL.
@@ -621,7 +622,12 @@ async def show_map(ctx: RunContext[ChatDeps], place: str, near: str | None = Non
     ok, text = _text(result)
     data = getattr(result, "data", None)
     if ok and isinstance(data, dict) and data.get("url") and data["url"] not in ctx.deps.map_links:
-        ctx.deps.map_links.append(data["url"])
+        if len(ctx.deps.map_links) >= MAX_MAPS_PER_REPLY:
+            # The reply only draws so many maps. Say so, or the model promises one that never appears.
+            ok, text = False, (f"No map added for {place!r}: this reply already has {MAX_MAPS_PER_REPLY} maps, the "
+                               "most one reply shows. Do not say a map of it is shown; say in words where it is.")
+        else:
+            ctx.deps.map_links.append(data["url"])
     return await _record(ctx, "show_map", {"place": place, "near": near}, ok, text, started)
 
 

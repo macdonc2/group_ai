@@ -4,7 +4,7 @@
 
 const MAP_LINK_PREFIX = 'https://www.google.com/maps/search/?api=1&query=';
 const MAP_LINK = /https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=[^\s)>\]"'<]+/g;
-const MAX_MAPS = 3;
+const MAX_MAPS = 5; // same as MAX_MAPS_PER_REPLY in the backend's maps.py
 const MAX_PLACE_CHARS = 200;
 
 /** The places a message links to on the map, in order, without repeats. */
