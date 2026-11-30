@@ -8,6 +8,7 @@ interface ReviewState {
   order: ReviewOrder;
   source: string;
   mode: string; // only reviews carrying this failure mode; '' for any
+  sinceDays: number; // how far back the queue reaches; older conversations ran on older code
   queue: ReviewQueue | null;
   summary: ReviewSummary | null;
   selectedId: string | null;
@@ -16,7 +17,7 @@ interface ReviewState {
   error: string | null;
 
   load: () => Promise<void>;
-  setFilter: (patch: Partial<Pick<ReviewState, 'show' | 'order' | 'source' | 'mode'>>) => Promise<void>;
+  setFilter: (patch: Partial<Pick<ReviewState, 'show' | 'order' | 'source' | 'mode' | 'sinceDays'>>) => Promise<void>;
   select: (id: string | null) => Promise<void>;
   save: (body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }, thenNext: boolean) => Promise<boolean>;
   renameMode: (old: string, next: string) => Promise<void>;
@@ -29,6 +30,7 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
   order: 'random',
   source: '',
   mode: '',
+  sinceDays: 30,
   queue: null,
   summary: null,
   selectedId: null,
@@ -37,10 +39,10 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
   error: null,
 
   load: async () => {
-    const { show, order, source, mode } = get();
+    const { show, order, source, mode, sinceDays } = get();
     // Settled separately: a failed summary must not hide the queue, or the other way round.
     const [queue, summary] = await Promise.allSettled([
-      api.evals.reviewQueue({ show, order, source: source || undefined, mode: mode || undefined }),
+      api.evals.reviewQueue({ show, order, source: source || undefined, mode: mode || undefined, sinceDays }),
       api.evals.reviewSummary(),
     ]);
     const failed = [queue, summary].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;

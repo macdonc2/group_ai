@@ -7,7 +7,7 @@ const select = 'rounded border border-slate-300 dark:border-slate-600 bg-white d
 
 /** The queue of the person's own conversations to read, with filters. */
 export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
-  const { queue, summary, show, order, source, mode, selectedId, setFilter, select: open } = useReviewStore();
+  const { queue, summary, show, order, source, mode, sinceDays, selectedId, setFilter, select: open } = useReviewStore();
   const items = queue?.items ?? [];
   return (
     <>
@@ -29,21 +29,34 @@ export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
               {(summary?.sources ?? []).map((s) => <option key={s.source} value={s.source}>{s.source} ({s.traces})</option>)}
             </select>
           </label>
-          <label className="col-span-2 flex flex-col gap-0.5">
+          <label className="flex flex-col gap-0.5">
+            <span className="text-slate-500">From</span>
+            <select value={sinceDays} onChange={(e) => setFilter({ sinceDays: Number(e.target.value) })} className={select}>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+              <option value={365}>Last year</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5">
             <span className="text-slate-500">Order</span>
             <select value={order} onChange={(e) => setFilter({ order: e.target.value as ReviewOrder })} className={select}>
-              <option value="random">Shuffled (a fair sample)</option>
+              <option value="random">Shuffled</option>
               <option value="recent">Newest first</option>
             </select>
           </label>
         </div>
+        {sinceDays > 30 && (
+          <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug">
+            Older conversations ran on older code and prompts. A failure there may already be fixed, so check the date before naming it.
+          </p>
+        )}
         {mode && (
           <button onClick={() => setFilter({ mode: '' })} className="inline-flex items-center gap-1 rounded-full bg-red-600 text-white px-2.5 py-1">
             {mode} <X size={11} />
           </button>
         )}
         <p className="text-[11px] text-slate-500">
-          {queue ? `${queue.total} of ${queue.window_units} conversations (${queue.window_turns} turns) from the last 30 days` : 'Loading…'}
+          {queue ? `${queue.total} of ${queue.window_units} conversations (${queue.window_turns} turns) from the last ${sinceDays === 365 ? 'year' : `${sinceDays} days`}` : 'Loading…'}
           {queue && queue.total > items.length ? `, first ${items.length} shown` : ''}
         </p>
       </div>

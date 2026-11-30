@@ -367,7 +367,7 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
         {summary.reviewed === 0 ? (
           <p className="rounded border border-dashed border-slate-300 dark:border-slate-600 p-4 text-slate-500">
             Nothing reviewed yet. Pick a conversation from the list to start. The list is in a fixed shuffled order, so reading
-            from the top samples across the last 30 days and not only the newest ones.
+            from the top samples across the whole period and not only the newest ones.
           </p>
         ) : (
           <p className={cn('rounded border px-3 py-2 text-xs leading-relaxed',

@@ -569,6 +569,7 @@ turns share a conversation id only as a storage bucket), so there the unit is th
 
 | Choice | Why | Cost |
 |---|---|---|
+| The queue covers the last 30 days unless the reader picks 90 days or a year | Recent conversations ran on the current code, so their failures are still live | Older ones add volume but ran on older code and prompts; a failure there may already be fixed. The screen says so when the period is widened |
 | The queue defaults to a fixed shuffle (sort by a hash of the trace id) | Reading newest-first samples this week's bugs. A shuffle samples the whole 30-day window, and a fixed one survives a page reload | Not stratified: features with few turns are rarely reached. Filter by feature to read those |
 | One spelling per failure mode (lower case, single spaces) | "Wrong tool" and "wrong  tool" must count as one | Near-synonyms still need a person to merge them |
 | A passing turn cannot carry failure modes | The counts are counts of failures | A "pass, but slow" observation goes in the note |
