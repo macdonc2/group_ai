@@ -50,6 +50,11 @@ class TimezoneResponse(BaseModel):
     timezone: str
     message: str
 
+class BootstrapStatusResponse(BaseModel):
+    """Whether the first admin account still has to be created."""
+    needed: bool
+
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 
@@ -418,6 +423,21 @@ async def delete_user(
     logger.info(f"User deleted by {admin.user_id}: {user.id}")
 
 
+async def _bootstrap_needed(user_repo: SQLAlchemyUserRepository) -> bool:
+    """Whether first-time setup is open. The status route and the bootstrap
+    route both ask here, so the page never offers a setup the API would refuse."""
+    return not await user_repo.list_active(limit=1)
+
+
+@router.get("/bootstrap/status", response_model=BootstrapStatusResponse)
+async def bootstrap_status(session: SessionDep):
+    """Say whether first-time setup is needed. Reads only; creates nothing.
+
+    Public on purpose: the login page calls it before anyone can sign in.
+    """
+    return BootstrapStatusResponse(needed=await _bootstrap_needed(SQLAlchemyUserRepository(session)))
+
+
 @router.post("/bootstrap", response_model=LoginResponse)
 async def bootstrap_admin(
     data: RegisterRequest,
@@ -431,9 +451,7 @@ async def bootstrap_admin(
     """
     user_repo = SQLAlchemyUserRepository(session)
     
-    # Check if any users exist
-    existing_users = await user_repo.list_active(limit=1)
-    if existing_users:
+    if not await _bootstrap_needed(user_repo):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Bootstrap not allowed - users already exist. Use /login instead.",
