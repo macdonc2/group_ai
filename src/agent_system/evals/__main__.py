@@ -42,6 +42,8 @@ def _print_summary(run_id: str, summary: dict) -> None:
     if cost.get("unpriced_calls") or cost.get("judge_unpriced_calls"):
         print(f"  ! {cost.get('unpriced_calls')} system + {cost.get('judge_unpriced_calls')} judge LLM calls used models "
               "with no known price; set MODEL_PRICING_JSON")
+    if summary.get("memory_stages"):
+        print(f"  memory, by where it went right or wrong: {json.dumps(summary['memory_stages'])}")
     if summary.get("failure_counts"):
         print(f"  failures: {json.dumps(summary['failure_counts'])}")
     if summary.get("flag_counts"):
@@ -80,6 +82,10 @@ async def _run(args: argparse.Namespace) -> int:
             async with container.database.session() as session:
                 run = await session.get(EvalRunModel, run_id)
                 _print_summary(run_id, run.summary)
+                skipped = (run.config or {}).get("not_run_other_engine") or []
+                if skipped:
+                    print(f"  not run on the {(run.config or {}).get('chat_engine')} engine (cases for a feature it "
+                          f"lacks): {', '.join(skipped)}")
                 if run.failure_analysis_md and args.show_analysis:
                     print("\n" + run.failure_analysis_md)
                 if run.status != "complete" or (args.fail_under is not None and (run.summary.get("pass_rate") or 0) < args.fail_under):

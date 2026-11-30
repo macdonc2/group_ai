@@ -24,7 +24,7 @@ from typing import Any
 from agent_system.adapters.outbound.telemetry import TurnTrace, bind_trace, install_llm_capture
 from agent_system.evals import judges as judges_mod
 from agent_system.evals import stats
-from agent_system.evals.schema import EvalCase, ResearchCase, Suite, load_suite
+from agent_system.evals.schema import EvalCase, ResearchCase, Suite, applies_to, load_suite
 from agent_system.evals.scorers import percentile, score_agent_case, score_research_sources
 from agent_system.evals.seed import seed_user, snapshot_entities, teardown_user
 
@@ -287,6 +287,9 @@ async def run_agent_case(case: EvalCase, suite: Suite, env: EvalEnv, judges: lis
     j_ok, j_tags = judge_verdict(judgements, suite.pass_threshold)
     errors = [t["response"] for t in turns if t["response"].startswith("[workflow error")]
     tags = sorted({s.tag for s in scores if not s.passed} | set(j_tags) | ({"error"} if errors else set()))
+    stage = next((s.detail["stage"] for s in scores if s.name == "memory_stage"), None)
+    if stage and stage != "used" and not (det_ok and j_ok and not errors):
+        tags = sorted({*tags, f"memory:{stage}"})  # which step of memory failed, on a failing case
     costs = [t["trace"]["usage"]["cost_usd"] for t in turns]
     unpriced = sum(t["trace"]["usage"]["unpriced_calls"] for t in turns)
     return {
@@ -434,6 +437,11 @@ def summarize(suite: Suite, results: list[dict[str, Any]], judge_names: list[str
         for tag in r["failure_tags"]:
             bucket[tag] = bucket.get(tag, 0) + 1
     judge_unpriced = sum((r.get("judge_usage") or {}).get("unpriced_calls", 0) for r in results)
+    memory_stages: dict[str, int] = {}  # attempts by where memory went right or wrong (scorers.score_memory_stage)
+    for r in results:
+        stage = ((r["scores"].get("memory_stage") or {}).get("detail") or {}).get("stage")
+        if stage:
+            memory_stages[stage] = memory_stages.get(stage, 0) + 1
     # `cases` counts attempts (case x repeat); the interval and consistency work per distinct case
     per_case = stats.group_by_case({"case_id": r.get("case_id", i), "passed": r["passed"]} for i, r in enumerate(results))
     return {
@@ -465,6 +473,7 @@ def summarize(suite: Suite, results: list[dict[str, Any]], judge_names: list[str
             "judge_unpriced_calls": judge_unpriced,
             "tokens": tokens,
         },
+        "memory_stages": memory_stages or None,
         "failure_counts": dict(sorted(failure_counts.items(), key=lambda kv: -kv[1])),
         "flag_counts": dict(sorted(flag_counts.items(), key=lambda kv: -kv[1])),
     }
@@ -656,13 +665,16 @@ async def run_suite(
     cases: list[Any] = suite.research_cases if suite.kind == "research" else suite.cases
     if case_ids:
         cases = [c for c in cases if c.id in case_ids]
+    engine = env.settings.chat_engine
+    other_engine = [c.id for c in cases if not applies_to(c, engine)]  # cases for a feature this engine lacks
+    cases = [c for c in cases if applies_to(c, engine)]
     runner = run_research_case if suite.kind == "research" else run_agent_case
     work = [
         WorkItem(c.id, rep, c.model_dump(), lambda c=c: runner(c, suite, env, judges, run_id))
         for c in cases for rep in range(repeats)
     ]
     config = {"repeats": repeats, "concurrency": concurrency, "case_ids": case_ids, "origin": origin,
-              "chat_engine": env.settings.chat_engine,
+              "chat_engine": engine, "not_run_other_engine": other_engine,
               "model": env.settings.default_model, "fallback_model": env.settings.fallback_model}
     return await _execute(env, suite, judge, judges, run_id, work, config, concurrency, progress, analyze_failures,
                           max_cost_usd=max_cost_usd, preflight=preflight)

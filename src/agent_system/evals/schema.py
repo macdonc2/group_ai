@@ -94,6 +94,10 @@ class Expect(BaseModel):
     tool: str | list[str] | None = None  # one or any-of; "none" = no tool
     tool_args: dict[str, Any] = Field(default_factory=dict)  # substring match per key (case-insensitive)
     must_recall: list[str] = Field(default_factory=list)  # facts that must appear in retrieved context
+    # Facts the answer depends on, for diagnosis only: scored into `memory_stage` (retrieved? put in
+    # the prompt? used?) but never failing the case. Use it where a fact may reach the model by a
+    # path the trace does not record as a retrieval, so a strict `must_recall` could fail wrongly.
+    should_recall: list[str] = Field(default_factory=list)
     must_mention: list[str] = Field(default_factory=list)  # substrings the response must contain (any case)
     must_mention_any: list[str] = Field(default_factory=list)  # at least one of these must appear (e.g. "6 PM" or "6:00")
     must_not_mention: list[str] = Field(default_factory=list)  # hallucination / leakage guards
@@ -123,6 +127,10 @@ class EvalCase(BaseModel):
     calendar_fixture: list[FixtureCalendarEntry] | None = None  # the user's Google Calendar (no network)
     tool_faults: list[ToolFault] = Field(default_factory=list)  # tools made to fail on purpose (evals/tool_faults.py)
     incident: str | None = None  # the production failure this case guards against, and the commit that fixed it
+    # Chat engines this case applies to; None means both. A feature that exists on one engine only
+    # (the map tool is loop-only) would fail on the other for a reason that says nothing about it,
+    # so the runner leaves the case out there and records that it did.
+    engines: list[Literal["fsm", "loop"]] | None = None
     # Why a reply that does no work is allowed to pass this case's code checks (evals/grader_check.py).
     # Leave unset: the grader check then requires that an empty reply, an apology and an echo all fail.
     allow_do_nothing: str | None = None
@@ -158,6 +166,12 @@ class Suite(BaseModel):
     must_pass_all: bool = False
     cases: list[EvalCase] = Field(default_factory=list)
     research_cases: list[ResearchCase] = Field(default_factory=list)
+
+
+def applies_to(case: Any, engine: str) -> bool:
+    """Whether a case should run on `engine` ("fsm" or "loop")."""
+    engines = getattr(case, "engines", None)
+    return engines is None or engine in engines
 
 
 def list_suites() -> list[str]:

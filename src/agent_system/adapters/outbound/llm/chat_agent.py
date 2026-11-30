@@ -46,7 +46,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.usage import UsageLimits
 
-from agent_system.adapters.outbound.llm.failures import failure_message
+from agent_system.adapters.outbound.llm.failures import note_failure
 from agent_system.adapters.outbound.llm.maps import with_map_links
 from agent_system.adapters.outbound.llm.personas import persona_suffix
 
@@ -637,7 +637,7 @@ async def run_chat_loop(
                                   "or ask a narrower question.")
     except Exception as exc:  # noqa: BLE001 - surface a clean failure, keep the detail in logs
         logger.exception("Chat loop failed")
-        return partial("error", failure_message(exc))
+        return partial("error", note_failure(exc))
 
     usage = result.usage  # a method on older pydantic-ai, a property on newer
     if not hasattr(usage, "requests"):

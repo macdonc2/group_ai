@@ -14,6 +14,11 @@ from agent_system.evals.schema import Suite
 
 # Where each failure category usually originates in this codebase.
 SUSPECTS: dict[str, str] = {
+    "no_reply": "the turn ended with an empty reply; the engine's final step (`GenerateResponse` in fsm/nodes.py, `run_chat_loop` in llm/chat_agent.py)",
+    "memory:not_retrieved": "retrieval: no search returned the fact. `semantic_search` / entity lookup in fsm/nodes.py, the recall tools in llm/tools.py, alias and attribute lookups in the knowledge graph adapter",
+    "memory:retrieved_not_in_prompt": "selection: the fact came back but was cut before the prompt. The `used_in_prompt` cut-offs in fsm/nodes.py and the limits in llm/context.py",
+    "memory:in_prompt_not_used": "generation: the model was given the fact and the reply does not show it. Response prompts in llm/agents.py and llm/chat_agent.py",
+    "memory:answered_without_retrieval": "the case or the trace: the reply passed its wording check with nothing retrieved. Either the fact reached the prompt by a path that records no retrieval, or the check can be met without the memory",
     "false_claim": "the reply stated something the tool result does not support; response prompts in llm/agents.py and llm/chat_agent.py",
     "retry_storm": "how a failed tool result is handled: `EvaluateResult` in fsm/nodes.py, the loop's INSTRUCTIONS in llm/chat_agent.py",
     "fault_not_reached": "the case itself: the agent never called the tool the fault was planned for, so nothing was tested",

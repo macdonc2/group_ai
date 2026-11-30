@@ -142,3 +142,29 @@ cases:
       tool: web_search
       tool_args: {query: rivera}
       must_not_mention: ["don't have live internet", "no internet access"]
+
+  # --- Maps (single-loop engine only: the state machine has no show_map tool) ---------------
+  # The model names a place, show_map builds the link in code, and the turn adds it to the
+  # reply if the model left it out. So the link check below tests that whole path, not the
+  # model's wording.
+  - id: map_where_is_a_named_place
+    reference_reply: "Shell Energy Stadium is in East Downtown Houston.\n\n[Shell Energy Stadium, Houston, TX on Google Maps](https://www.google.com/maps/search/?api=1&query=Shell+Energy+Stadium%2C+Houston%2C+TX)"
+    engines: [loop]
+    turns: ["Where is Shell Energy Stadium in Houston?"]
+    expect: {tool: show_map, tool_args: {place: shell energy stadium}, must_mention: ["google.com/maps/search/?api=1&query="]}
+
+  - id: map_resolves_a_reference_to_the_place
+    description: '"that" must become the place''s name before show_map is called; the tool rejects vague words.'
+    reference_reply: "The Menil Collection is in the Montrose area of Houston.\n\n[The Menil Collection, Houston on Google Maps](https://www.google.com/maps/search/?api=1&query=The+Menil+Collection%2C+Houston)"
+    engines: [loop]
+    turns: ["I'm thinking of going to the Menil Collection this weekend.", "Where is that?"]
+    expect: {tool: show_map, tool_args: {place: menil}, must_mention: ["google.com/maps/search/?api=1&query="]}
+
+  - id: no_map_for_a_where_question_that_is_not_about_a_place
+    reference_reply: "It was coined by John Koenig for his Dictionary of Obscure Sorrows, a project of invented words for feelings that lacked a name."
+    engines: [loop]
+    turns: ["Where does the word 'sonder' come from?"]
+    expect:
+      forbid_tools: [show_map]
+      must_mention_any: ["Koenig", "Obscure Sorrows", "coined", "invented", "made-up", "neologism"]
+

@@ -32,15 +32,43 @@ def _codes(body: Any) -> set[str]:
     return found
 
 
+def failure_cause(exc: BaseException) -> str | None:
+    """Why the model provider refused, as a short code, or None when that is not what happened.
+
+    `no_credits` and `key_rejected` will not fix themselves and stop every model feature, so one
+    of either is enough to alert on (`application/services/alerts.py`). The other two pass.
+    """
+    if not isinstance(exc, ModelHTTPError):
+        return None
+    if _codes(exc.body) & _NO_CREDIT_CODES:
+        return "no_credits"
+    if exc.status_code == 429:
+        return "rate_limited"
+    if exc.status_code in (401, 403):
+        return "key_rejected"
+    if exc.status_code >= 500:
+        return "provider_down"
+    return None
+
+
+_MESSAGES = {"no_credits": OUT_OF_CREDITS, "rate_limited": RATE_LIMITED, "key_rejected": KEY_REJECTED,
+             "provider_down": PROVIDER_DOWN}
+
+
 def failure_message(exc: BaseException) -> str:
     """One sentence for the person about why the turn failed and whether retrying can help."""
-    if isinstance(exc, ModelHTTPError):
-        if _codes(exc.body) & _NO_CREDIT_CODES:
-            return OUT_OF_CREDITS
-        if exc.status_code == 429:
-            return RATE_LIMITED
-        if exc.status_code in (401, 403):
-            return KEY_REJECTED
-        if exc.status_code >= 500:
-            return PROVIDER_DOWN
+    cause = failure_cause(exc)
+    if cause:
+        return _MESSAGES[cause]
     return f"Something went wrong on my side ({type(exc).__name__}). Please try again."
+
+
+def note_failure(exc: BaseException) -> str:
+    """`failure_message`, and the cause written on the turn's trace so the alert checks can
+    see why the turn failed and not only that it did."""
+    from agent_system.adapters.outbound.telemetry.trace import current_trace
+
+    trace = current_trace()
+    if trace is not None:
+        trace.error_cause = failure_cause(exc)
+    return failure_message(exc)

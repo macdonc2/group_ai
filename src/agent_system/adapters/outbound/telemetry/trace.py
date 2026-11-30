@@ -168,6 +168,7 @@ class TurnTrace:
     embedding_calls: list[dict[str, Any]] = field(default_factory=list)
     response: str | None = None
     error: str | None = None
+    error_cause: str | None = None  # why the model provider refused, when it did (llm/failures.py)
     total_ms: float | None = None
 
     # -- clock ------------------------------------------------------------
@@ -288,6 +289,7 @@ class TurnTrace:
             "judge_usage": self.usage("judge"),
             "response": _clip(self.response, 20000),
             "error": self.error,
+            "error_cause": self.error_cause,
             # validated context: which passages the model was given, what was rejected, and the
             # check of the reply's links against them (llm/context.py)
             "context": getattr(self, "context", None),

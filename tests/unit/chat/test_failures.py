@@ -49,3 +49,27 @@ def test_provider_text_is_never_shown() -> None:
 def test_anything_else_keeps_the_generic_message_with_the_error_type() -> None:
     assert failure_message(http_error(400, {"code": "invalid_request"})).startswith("Something went wrong on my side (ModelHTTPError)")
     assert "(KeyError)" in failure_message(KeyError("x"))
+
+
+def test_the_cause_is_a_short_code_or_none() -> None:
+    from agent_system.adapters.outbound.llm.failures import failure_cause
+
+    assert failure_cause(http_error(429, {"type": "insufficient_quota"})) == "no_credits"
+    assert failure_cause(http_error(429)) == "rate_limited"
+    assert failure_cause(http_error(403)) == "key_rejected"
+    assert failure_cause(http_error(502)) == "provider_down"
+    assert failure_cause(http_error(400)) is None
+    assert failure_cause(KeyError("x")) is None
+
+
+def test_the_cause_is_written_on_the_turn_trace_for_the_alert_checks() -> None:
+    from agent_system.adapters.outbound.llm.failures import note_failure
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace
+
+    trace = TurnTrace()
+    with bind_trace(trace):
+        message = note_failure(http_error(429, {"code": "credit_balance_exhausted"}))
+    assert message == OUT_OF_CREDITS
+    assert trace.to_dict()["error_cause"] == "no_credits"
+    assert note_failure(KeyError("x")).startswith("Something went wrong")     # no trace bound: still a message
+    assert TurnTrace().to_dict()["error_cause"] is None

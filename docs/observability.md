@@ -171,13 +171,21 @@ one GitHub issue labelled `prod-alert`, assigned to the repository owner
 
 | Code | Fires when | Setting |
 |---|---|---|
-| `model_unreachable` | At least 2 turns used no model tokens, and they are at least half of all turns | |
+| `no_credits` | **One** turn was refused by the model provider for lack of credits | |
+| `key_rejected` | **One** turn was refused because the provider rejected the API key | |
+| `model_unreachable` | At least 2 turns used no model tokens, and they are at least half of all turns (and neither rule above already explains it) | |
 | `turn_failures` | At least 3 turns ended in an error, a timeout or the step limit, and they are at least 30% of turns | `ALERT_FAILED_TURNS_MIN`, `ALERT_FAILED_SHARE` |
 | `slow_turns` | At least 3 successful turns and their p95 is over 120 s | `ALERT_P95_MS` |
 | `spend_hour` | Model spend in the last hour is over $5 | `ALERT_SPEND_HOUR_USD` (0 = off) |
 | `spend_day` | Model spend in the last 24 hours is over $20 | `ALERT_SPEND_DAY_USD` (0 = off) |
 
-Every rule has a minimum count as well as a share. This is a single-user app: an hour may hold three turns, and a share alone would fire on one bad turn out of one.
+Every count-based rule has a minimum count as well as a share. This is a single-user app: an hour may hold three turns, and a share alone would fire on one bad turn out of one.
+
+`no_credits` and `key_rejected` are the exception, and fire on a single turn. The provider states the reason, the condition does not fix itself, and it stops every model feature, so waiting for a second or third failure only delays the page. The cause is read from the provider's status and error code when a turn fails (`llm/failures.py::failure_cause`) and stored on the turn's trace as `error_cause`.
+
+They exist because of a miss. On 2026-11-26 the credits ran out in the middle of a turn. That hour held four turns: two good, one that failed after using tokens, and one that failed with none. `model_unreachable` needed two turns without tokens and saw one; `turn_failures` needed three failures and saw one. Nothing fired. With the cause recorded, the same hour alerts on the first refused turn.
+
+Covered: the single-loop chat, the journal and recipe pitches, which share the failure handling. Not covered: the state-machine chat engine, Deep Research and dish pictures, which fail through their own paths and are still caught only by the count-based rules.
 
 The endpoint always returns 200 with `status: ok` or `alerting`, so a monitor can tell "down" (no answer) from "up and alerting". It needs no login, like the other health endpoints, so it returns alert codes and fixed descriptions only. The numbers behind an alert are logged as an `alert_firing` event:
 
