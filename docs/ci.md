@@ -133,7 +133,9 @@ fails in minutes instead of holding a runner for six hours.
 ## Live evals
 
 `evals.yml` runs the eval harness ([evals.md](evals.md)) against the real
-model. A model's output varies from run to run and each run costs money, so
+model. The statistics behind "clearly worse" are in
+[evals.md](evals.md#uncertainty-intervals-consistency-paired-comparison), and every
+flag used below is listed under [Running evals](evals.md#running-evals). A model's output varies from run to run and each run costs money, so
 this tier is opt-in instead of running on every push.
 
 ### What runs
@@ -163,6 +165,9 @@ out of credits part-way through and the last suite scored 3 of 10 with zero
 tokens. So the preflight call is a real one (listing models succeeds with no
 credits), and after each eval step the job fails outright if the log shows the
 provider refusing calls. A failed job never updates the baseline.
+
+**Not run by this workflow:** `resilience`, `failure_modes` and `research`. Run those by hand
+([Running evals](evals.md#running-evals)).
 
 To run it by hand: Actions tab, **Evals (live)**, **Run workflow**. To run the
 gates on a pull request, add the `run-evals` label; they rerun on each push
@@ -255,7 +260,7 @@ python -m agent_system.evals run --suite routing --judge openai \
 
 ## Known gaps
 
-- `tests/e2e/api/test_api.py` is deselected: 7 tests fail against the current API.
+- `tests/e2e/api/test_api.py` is deselected: 5 of its 7 tests fail against the current API.
 - No coverage threshold, no `mypy`, no format check.
 - No dependency or image vulnerability scan.
 - Branch protection is not configured by the workflow; required checks are set

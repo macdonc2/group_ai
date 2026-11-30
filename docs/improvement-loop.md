@@ -7,17 +7,41 @@ a check, a fix, and a measurement that the fix worked. The reference for every p
 There are two loops. The outer one finds what is wrong and is driven by real use. The inner
 one fixes one thing and proves it.
 
+```mermaid
+flowchart TD
+    subgraph Outer["OUTER: find what is wrong"]
+        S1["1 Use the app<br/>every turn is traced"] --> S2["2 Review conversations<br/>note, verdict, failure mode"]
+        S2 --> S3["3 Rank failure modes by count"]
+        S3 --> S4["4 Build its evaluator<br/>code check, case or judge"]
+    end
+    subgraph Inner["INNER: fix one thing"]
+        S5["5 Baseline run<br/>the new case must fail"] --> S6["6 Change one thing"]
+        S6 --> S7["7 Same cases, compared"]
+        S7 --> S8["8 Gates<br/>incidents must all pass"]
+        S8 --> S9["9 Merge and deploy"]
+    end
+    S4 -- "top failure mode" --> S5
+    S5 -. "passes on the baseline:<br/>fix the case" .-> S4
+    S7 -. "no change:<br/>a stronger kind of fix" .-> S6
+    S9 --> S10["10 Watch production<br/>checks keep running, keep reviewing"]
+    S10 --> S2
 ```
-   OUTER: find what is wrong                      INNER: fix one thing
-   ┌──────────────────────────┐                   ┌──────────────────────────┐
-   │ 1 use the app            │                   │ 5 baseline run (fails)   │
-   │ 2 review conversations   │                   │ 6 change one thing       │
-   │ 3 rank failure modes     │ ── top mode ───▶  │ 7 same cases, compare    │
-   │ 4 build its evaluator    │                   │ 8 gates                  │
-   └────────────▲─────────────┘                   │ 9 merge and deploy       │
-                │                                 └────────────┬─────────────┘
-                └────────── 10 watch production ◀──────────────┘
-```
+
+The outer loop is free and is driven by real use. The inner loop calls the model and costs money. Dotted arrows are the two ways back: a case that passes on the unfixed agent is a broken case, and a fix that changes nothing needs a stronger kind of fix.
+
+What each step reads and writes:
+
+| Step | Reads | Writes |
+|---|---|---|
+| 1 Use the app | | `turn_traces` |
+| 2 Review | `turn_traces`, messages | `conversation_reviews`, `trace_reviews` |
+| 3 Rank | reviews | nothing; a decision |
+| 4 Build the evaluator | the failed conversations | a check in `evals/`, a case in `evals/datasets/` |
+| 5, 7, 8 Runs | suite files, the live model | `eval_runs`, `eval_case_results`, a baseline file |
+| 9 Merge and deploy | the comparison | a pull request |
+| 10 Watch | new `turn_traces` | more reviews |
+
+Where the reference explains each part: reviewing is [Reading real turns](evals.md#reading-real-turns-error-analysis); choosing an evaluator is [From a failure mode to an evaluator](evals.md#from-a-failure-mode-to-an-evaluator); writing the case and the check is the [worked example](evals.md#worked-example-a-new-suite-and-a-new-evaluator); reading a comparison is [Uncertainty](evals.md#uncertainty-intervals-consistency-paired-comparison).
 
 ## Outer loop: find what is wrong
 
@@ -34,12 +58,12 @@ stored with its tool calls, lookups, timing and cost (`turn_traces`). Nothing to
   answer key that checks are later scored against.
 - The queue is shuffled so that reading from the top is a fair sample of the period.
 
-**3. Rank.** The Review summary lists failure modes by count. Take the top one. Set aside
+**3. Rank.** The Review summary lists failure modes by count. Take the top one. Counts and not a model's clustering, because the names are yours and you can defend each one; the cost is that near-synonyms must be merged by hand on the summary screen. Set aside
 anything that is an outage or a backend bug: those go to the bug list and the alerts, not to
 an evaluator. With a few dozen reviews the counts rank the top two or three; they are not a
 failure rate.
 
-**4. Build its evaluator.** In this order of preference:
+**4. Build its evaluator.** In this order of preference. The order is by trust: a check that needs no model gives the same verdict every time and can run over every stored conversation for free, so it comes first. A judge comes last because it has to be checked against your labels before its verdicts mean anything ([calibration](evals.md#checking-the-graders-against-a-person)).
 
 | If the failure... | Build | Example |
 |---|---|---|
@@ -63,12 +87,16 @@ Then add a regression case:
 ```
 
 It must report OK: the case fails an empty reply, an apology and the question repeated back,
-and accepts the reference reply. No model, no cost.
+and accepts the reference reply. No model, no cost. What the report means, and what to do
+when a case is reported as weak, is in
+[Checking the graders before trusting them](evals.md#checking-the-graders-before-trusting-them).
 
 ## Inner loop: fix one thing
 
 Steps 5, 7 and 8 call the model and cost money. Say the cost before running. One attempt at
-one case is roughly $0.03 to $0.20 on the default model.
+one case is roughly $0.03 to $0.20 on the default model ([What a run costs](evals.md#what-a-run-costs)).
+So a three-case suite at three attempts is nine attempts, about $0.30 to $1.80, and a
+before-and-after comparison is twice that.
 
 **Setup for a local run.** A fresh SQLite file and a local Neo4j on port 7687. `--judge none`
 runs code checks only; `--no-analysis` skips the model-written failure write-up. Use
@@ -115,6 +143,24 @@ Read, in this order:
 - **Consistency.** With three attempts, "passed every time" is the number. A case that passes
   once in three is not fixed.
 
+What a comparison looks like, with invented results (a three-case suite, three attempts each):
+
+```
+compare 8d2e... against baseline 41aa... (commit 0123abcde, 2026-12-01T09:17:00+00:00)
+  shared cases: 3  pass rate 0.333 -> 0.889
+  difference: +0.556  95% interval +0.333 to +0.667  p = 0.25
+  verdict: no clear difference on this evidence
+  improved: query_has_no_remembered_number, query_has_no_remembered_phone, query_names_no_business
+  Same cases, scoring and rubrics in both runs.
+```
+
+Read aloud: "All three cases improved and none got worse, from 3 of 9 attempts passing to 8 of
+9. The rulebook did not change between the runs. The verdict still says no clear difference,
+because three cases cannot reach p below 0.05 whatever happens: with three cases the smallest
+possible p-value is 0.25." So on a suite this small the verdict line will never say "better".
+That is not a reason to ignore it on larger suites; it is the reason to read the per-case
+lines here, and to check the fix again on conversations reviewed afterwards.
+
 **8. Gates.** A fix must not break what worked.
 
 ```bash
@@ -136,8 +182,8 @@ reviewing.
   a failure mode. Conversations reviewed **after** the check was written are its honest test:
   it was fitted to the earlier ones.
 - If you pass something the check flags, or fail something it misses, decide which of you is
-  right. If the check is wrong, fix it and add a row to *Corrections to cases and graders* in
-  [evals.md](evals.md).
+  right. If the check is wrong, fix it and add a row to
+  [Corrections to cases and graders](evals.md#corrections-to-cases-and-graders).
 - If the failure mode stops turning up in new reviews, the fix held. If it does not, go back
   to step 6 with a stronger kind of change.
 
@@ -210,6 +256,7 @@ well known unless the point is to see which the agent trusts.
 | Thing | Where |
 |---|---|
 | Review screen | Evals tab, Review; `frontend/src/components/evals/Review*.tsx` |
+| Stored turns | Table `turn_traces`; what a trace holds is in [evals.md](evals.md#turn-tracing) |
 | Reviews | Tables `conversation_reviews`, `trace_reviews`; logic in `evals/trace_review.py` |
 | Code checks on conversations | `evals/search_grounding.py` |
 | Cases from failure modes | `evals/datasets/failure_modes.yaml` |

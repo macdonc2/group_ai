@@ -99,7 +99,9 @@ Every turn's trace has a `context` field:
                  "quotes": 1, "unsupported_quotes": []}}
 ```
 
-It holds each passage's identity and size, not its text again; tool results are already on the trace.
+It holds each passage's identity and size, not its text again; tool results are already on the trace. The rest of the trace is described in [evals.md](evals.md#turn-tracing).
+
+**In evals.** The `context` field is stored with every eval attempt and every real turn, and it can be opened from the Evals tab's trace view. No scorer reads it yet: a reply that cites an unsourced link does not fail a case. The checks in this document and the eval scorers follow the same rule, though, which is to decide in code and by exact matching wherever that is possible, and to leave a judge for what code cannot read ([design choices](evals.md#design-choices-and-trade-offs)). Turning `unsourced_links` and `unsupported_quotes` into a case expectation would be a small scorer; the steps are in the [worked example](evals.md#worked-example-a-new-suite-and-a-new-evaluator).
 
 ## Limits
 
