@@ -77,6 +77,7 @@ async def list_suites(_: RequireSuperuser) -> list[dict[str, Any]]:
         s = load_suite(name)
         cases = s.research_cases if s.kind == "research" else s.cases
         out.append({"name": name, "kind": s.kind, "description": s.description, "rubrics": s.rubrics,
+                    "claim": s.claim, "does_not_show": s.does_not_show,
                     "cases": [c.id for c in cases]})
     return out
 
@@ -263,6 +264,15 @@ async def calibration(_: RequireSuperuser, session: SessionDep, suite: str | Non
             "min_labels": MIN_LABELS, "min_per_class": MIN_PER_CLASS, "graders": calibrate(rows)}
 
 
+@router.get("/history")
+async def suite_case_history(suite: str, _: RequireSuperuser, session: SessionDep,
+                             last: int = Query(10, ge=1, le=50), min_runs: int = Query(3, ge=1, le=20)) -> dict[str, Any]:
+    """Cases that always pass or always fail over the suite's newest complete runs."""
+    from agent_system.evals.__main__ import suite_history
+
+    return await suite_history(session, suite, last, min_runs)
+
+
 @router.get("/compare")
 async def compare_runs(a: str, b: str, _: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
     ra, rb = await session.get(EvalRunModel, a), await session.get(EvalRunModel, b)
@@ -293,12 +303,16 @@ async def compare_runs(a: str, b: str, _: RequireSuperuser, session: SessionDep)
                                      .where(EvalCaseResultModel.run_id == run_id))).all()
         return stats.group_by_case({"case_id": cid, "passed": ok} for cid, ok in res)
 
+    from agent_system.evals import provenance
+
     pa, pb = await attempts(a), await attempts(b)
     oa, ob = {k: all(v) for k, v in pa.items()}, {k: all(v) for k, v in pb.items()}
     return {
         "a": _run_item(ra), "b": _run_item(rb), "metrics": rows,
         # the two runs share their cases, so the test is paired: see evals/stats.py
         "paired": stats.paired_comparison(pa, pb),
+        # whether the two runs were graded against the same cases, scoring and rubrics
+        "provenance": provenance.compare((ra.config or {}).get("fingerprint"), (rb.config or {}).get("fingerprint")),
         "regressions": sorted(k for k in oa if oa[k] and ob.get(k) is False),
         "fixes": sorted(k for k in oa if not oa[k] and ob.get(k) is True),
     }

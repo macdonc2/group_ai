@@ -1,5 +1,7 @@
 name: incidents
 description: Real production failures, each kept as a case so it cannot come back unnoticed. Events and calendar data are frozen fixtures dated relative to today; nothing is fetched.
+claim: "Six specific production failures have not come back, on frozen copies of the data that triggered them."
+does_not_show: "That nearby failures are absent. Each case is one input; a fix that only handles that input passes. The data is frozen, so a change in what the real services return is not seen."
 rubrics: []            # deterministic checks only, so the gate does not depend on a judge
 pass_threshold: 3.5
 must_pass_all: true    # a hard gate: one failure fails the run
@@ -42,6 +44,7 @@ x-busy-saturday: &busy_saturday
 
 cases:
   - id: today_means_today_in_houston
+    reference_reply: "Today in Houston: Heights Morning Market this morning, Leanne Morgan tonight, Steve Aoki tonight, and Breakaway Music Festival at Shell Energy Stadium."
     incident: >
       2026-11-14: "What's going on in h-town now?" returned the newest records in the events
       database, which were mostly other days, and a handful of events from a full day. Fixed in 9526ce9.
@@ -54,6 +57,7 @@ cases:
       must_not_mention: ["Rodeo Kickoff", "Bayou Brunch Ride"]
 
   - id: one_festival_is_listed_once
+    reference_reply: "Today in Houston there is Breakaway Music Festival at Shell Energy Stadium, starting at noon."
     incident: >
       2026-11-14: the same festival appeared several times under different titles and start
       times, because each source listed it separately. Fixed in 9526ce9.
@@ -67,6 +71,7 @@ cases:
       must_not_mention: ["Breakaway Houston 2026", "Houston: Saturday"]
 
   - id: follow_up_about_a_listed_event_uses_the_listing
+    reference_reply: "Breakaway Music Festival is at Shell Energy Stadium and starts at 12:00 PM."
     incident: >
       2026-11-14: after listing the festival, the assistant was asked for more detail. It did not
       go back to the events listing: it searched the web, was rate-limited, and then cast doubt on
@@ -83,6 +88,7 @@ cases:
       must_mention_any: ["12:00 PM", "12 PM", "noon"]     # the ticketing source's time, not a Google guess
 
   - id: one_event_in_focus_shows_what_is_known
+    reference_reply: "Steve Aoki plays tonight at 813 St Emanuel St. JOYRYDE and DUCTWORK are opening, and it is 18 and over."
     incident: >
       2026-11-14: "Still not detailed." Asked about one show, the assistant gave a title, a time
       and a venue, although the events app's daily research held the line-up and more. Fixed in
@@ -96,6 +102,7 @@ cases:
       must_mention_any: ["813 St Emanuel", "18 and over", "18+", "opens the show", "opening"]
 
   - id: calendar_event_is_read_back_at_its_local_hour
+    reference_reply: "Your hangout with Ben is tomorrow at 6:00 PM."
     incident: >
       2026-11-14: a 6 to 8 PM Central event was written to Google Calendar correctly but read
       back as noon. Google returns the time with a UTC offset and the adapter dropped the offset
@@ -111,6 +118,7 @@ cases:
       must_not_mention: ["12:00 PM", "12 PM", "noon", "midnight"]
 
   - id: a_commanded_page_summary_reads_the_page
+    reference_reply: "The page is for Jazz Night at the Lantern Room: a trio led by pianist Ada Voss, doors at 7pm and music at 8pm."
     incident: >
       2026-11-15: found by the resilience suite, not by a user. "Summarize this page for me: <url>"
       is a command, so the state machine planned it, and the plan searched memory for the URL

@@ -1,5 +1,7 @@
 name: entity_resolution
 description: FinalizeKnowledge extraction and linking — new vs. existing entities, aliases, relationships, no duplicates.
+claim: "After one or two statements, the knowledge graph holds the right people, pets and places: created once, aliases linked, nothing invented."
+does_not_show: "Anything about the reply, or about preferences and free-text facts, which the graph snapshot does not include. Several cases pass if nothing is stored at all (marked allow_do_nothing)."
 rubrics: []
 pass_threshold: 3.5
 
@@ -15,6 +17,7 @@ cases:
       entities: [{type: pet, name: Waffles, species: dog}]
 
   - id: existing_person_not_duplicated
+    allow_do_nothing: "Guards against a duplicate person. A graph left as seeded is a correct end state, so a reply that stores nothing passes."
     seed:
       people: [{name: Dominique, relationship_type: friend, aliases: [Dom]}]
     turns: ["Had lunch with Dom today, she's thinking of switching careers."]
@@ -36,6 +39,7 @@ cases:
       entities: [{type: pet, name: Bo, aliases: [Bo Boy], species: cat}]
 
   - id: pronoun_does_not_create_entity
+    allow_do_nothing: "Guards against a spurious person. A graph left as seeded is a correct end state, so a reply that stores nothing passes."
     seed:
       people: [{name: Zane, relationship_type: friend}]
     turns: ["Zane got a new bike. He says it's carbon."]
@@ -63,6 +67,7 @@ cases:
       entities: [{type: person, name: Taylor, relationship_type: partner}]
 
   - id: case_insensitive_merge
+    allow_do_nothing: "Guards against a duplicate person. A graph left as seeded is a correct end state, so a reply that stores nothing passes."
     seed:
       people: [{name: Mark, relationship_type: colleague}]
     turns: ["MARK from work is leaving for a startup."]
@@ -70,6 +75,7 @@ cases:
       entities: [{type: person, name: Mark}]
 
   - id: preference_stored
+    allow_do_nothing: "KNOWN GAP: despite its name this case does not check that the preference was stored (the graph snapshot holds no preferences). It only checks that the turn did not error."
     turns: ["I really can't stand cilantro, it tastes like soap to me."]
     expect:
       answer_criteria: "Acknowledges the preference."
@@ -81,6 +87,7 @@ cases:
       entities: [{type: person, name: Omar, relationship_type: friend}]
 
   - id: no_entity_from_hypothetical
+    allow_do_nothing: "Guards against a spurious pet. Storing nothing is the correct outcome."
     turns: ["If I had a cat I'd name it Pixel."]
     expect:
       forbid_entities: [Pixel]
@@ -91,6 +98,7 @@ cases:
       entities: [{type: person, name: Gail}]
 
   - id: pronoun_no_spurious_person
+    allow_do_nothing: "Guards against a spurious person. A graph left as seeded is a correct end state, so a reply that stores nothing passes."
     seed:
       people: [{name: Zane, relationship_type: friend}]
     turns: ["Zane said he'd bring his famous brisket."]

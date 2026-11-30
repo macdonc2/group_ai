@@ -45,6 +45,12 @@ function NewRunForm() {
         </label>
       </div>
       {s && <p className="text-[11px] text-slate-500 leading-snug">{s.description}</p>}
+      {s?.claim && (
+        <p className="text-[11px] text-slate-500 leading-snug">
+          <span className="font-semibold">A pass shows:</span> {s.claim}{' '}
+          <span className="font-semibold">It does not show:</span> {s.does_not_show}
+        </p>
+      )}
       <button disabled={busy || !suite} className="w-full inline-flex items-center justify-center gap-1.5 rounded bg-blue-600 text-white py-1.5 hover:bg-blue-700 disabled:opacity-50">
         <Play size={13} /> {busy ? 'Starting…' : 'Run suite'}
       </button>

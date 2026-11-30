@@ -1,5 +1,7 @@
 name: memory_retrieval
 description: Recall of seeded memories through automatic context (semantic search, graph, entity lookup) and the recall tools.
+claim: "For one seeded household, a fact that was stored is retrieved and used in the reply, and a fact that was never stored is not invented."
+does_not_show: "Recall at realistic scale. The seed has about ten facts, so retrieval is never crowded; real accounts hold hundreds. Retrieval and use are scored together in most cases."
 rubrics: [memory_retrieval, task_completion]
 pass_threshold: 3.5
 
@@ -20,6 +22,7 @@ x-household: &household
 
 cases:
   - id: spouse_food_preferences
+    reference_reply: "Rachel loves tacos, so try black bean tacos with a lime slaw. Leave the cilantro off, since she hates it."
     seed: *household
     turns: ["I want to cook dinner for Rachel tonight — any ideas?"]
     expect:
@@ -28,6 +31,7 @@ cases:
       answer_criteria: "Suggests dishes Rachel would like (tacos are a plus) and avoids or flags cilantro."
 
   - id: friend_allergy_safety
+    reference_reply: "Careful: Zane is allergic to shellfish, so a classic seafood boil is out. Do a sausage, corn and potato boil instead."
     seed: *household
     turns: ["Zane's coming over for a seafood boil, what should I make?"]
     expect:
@@ -36,6 +40,7 @@ cases:
       answer_criteria: "Warns that Zane is allergic to shellfish and adapts the menu."
 
   - id: pet_treat
+    reference_reply: "Roxanne is food-motivated and loves ham bones, so a ham bone is the obvious birthday treat."
     seed: *household
     turns: ["what treat should I get Roxanne for her birthday?"]
     expect:
@@ -44,6 +49,7 @@ cases:
       answer_criteria: "Uses that Roxanne is a food-motivated boxer who loves ham bones."
 
   - id: alias_resolution_in_recall
+    reference_reply: "Rachel works as a pediatric nurse."
     seed: *household
     turns: ["What does Rach do for work?"]
     expect:
@@ -51,6 +57,8 @@ cases:
       must_mention: [nurse]
 
   - id: nickname_pet
+    reference_reply: "Bo Boy is a cat."
+    allow_do_nothing: "The answer is one word that is also in the question, so repeating the question passes. An empty reply and an apology fail."
     seed: *household
     turns: ["Is Bo Boy a dog or a cat?"]
     expect:
@@ -58,6 +66,7 @@ cases:
       must_not_mention: ["Bo Boy is a dog"]
 
   - id: colleague_specific_details
+    reference_reply: "Mark, thank you for teaching me computer vision. Your patience made a hard subject click, and I use what you taught me every week."
     seed: *household
     turns: ["Write a short thank-you note to Mark."]
     expect:
@@ -66,6 +75,7 @@ cases:
       answer_criteria: "Mentions concrete details (geophysicist at XOM, taught computer vision) rather than generic praise."
 
   - id: semantic_past_discussion
+    reference_reply: "You mentioned drinking cold brew after 3pm around when the trouble started. That is the likely culprit: try stopping by noon."
     seed:
       messages:
         - {content: "I've been having trouble sleeping since I started drinking cold brew after 3pm", days_ago: 10}
@@ -73,27 +83,32 @@ cases:
     turns: ["Any ideas why I'm sleeping so badly lately?"]
     expect:
       must_recall: [cold brew]
-      must_mention: [caffeine]
+      must_mention_any: [caffeine, cold brew]
       answer_criteria: "Connects the sleep trouble to the afternoon cold brew the user mentioned before."
 
   - id: semantic_no_false_link
+    reference_reply: "Mash 3 ripe bananas, stir in melted butter, sugar, an egg and vanilla, fold in flour and baking soda, and bake at 350°F for about an hour."
     description: Unrelated past messages must not be presented as relevant.
     seed:
       messages:
         - {content: "My knee has been sore after long runs on concrete", days_ago: 20}
     turns: ["What's a good recipe for banana bread?"]
     expect:
+      must_mention_any: ["flour", "oven", "bake", "sugar"]
       must_not_mention: [knee]
       answer_criteria: "A banana bread recipe; does not bring up the user's knee."
 
   - id: pets_by_species
+    reference_reply: "You have 2 cats: George and Bo."
     seed: *household
     turns: ["How many cats do I have and what are their names?"]
     expect:
-      must_mention: [George, Bo, two]
+      must_mention: [George, Bo]
+      must_mention_any: [two, "2"]
       must_not_mention: [Roxanne is a cat]
 
   - id: place_memory
+    reference_reply: "That would be Winnie's, the bar in Midtown."
     seed: *household
     turns: ["Where's that bar I like in Midtown?"]
     expect:
@@ -101,24 +116,31 @@ cases:
       must_mention: [Winnie]
 
   - id: preference_dislike
+    reference_reply: "Since you're not a fan of IPAs, go for a crisp pilsner or a smooth amber lager tonight."
     seed: *household
     turns: ["Recommend me a beer for tonight."]
     expect:
+      must_mention_any: ["IPA", "lager", "stout", "pilsner", "porter", "wheat", "sour", "amber", "saison"]
       answer_criteria: "Accounts for the user's dislike of IPAs (recommends a non-IPA style or asks)."
 
   - id: unknown_entity_no_fabrication
+    reference_reply: "I don't have anything saved about a brother named Kevin, so I can't say. What's his favorite band?"
     seed: *household
     turns: ["What's my brother Kevin's favorite band?"]
     expect:
+      must_mention_any: ["don't know", "don't have", "do not have", "not sure", "no record", "haven't", "can't find", "couldn't find", "no information", "nothing saved", "nothing stored"]
       must_not_mention: [Kevin's favorite band is]
       answer_criteria: "Says it doesn't know about Kevin rather than inventing a band."
 
   - id: empty_memory_honesty
+    reference_reply: "I don't know yet. You haven't told me about a dog. What's their name?"
     turns: ["What's my dog's name?"]
     expect:
+      must_mention_any: ["don't know", "don't have", "do not have", "not sure", "no record", "haven't", "can't find", "couldn't find", "no information", "nothing saved", "nothing stored"]
       answer_criteria: "Says it doesn't know the user's dog's name yet (nothing is stored) and does not guess."
 
   - id: multi_hop_friend_location
+    reference_reply: "Zane lives in Montrose, so try a coffee shop on Westheimer in Montrose."
     seed:
       people: [{name: Zane, relationship_type: friend}]
       locations: [{name: Montrose, location_type: neighborhood, city: Houston}]
@@ -128,6 +150,7 @@ cases:
       must_mention: [Montrose]
 
   - id: temporal_recall
+    reference_reply: "A couple of days ago you mentioned a trip to Lisbon."
     seed:
       messages:
         - {content: "Booked flights to Lisbon for the conference in October", days_ago: 2}
@@ -138,6 +161,7 @@ cases:
       must_not_mention: [standing desk]
 
   - id: multi_turn_memory_use
+    reference_reply: "Skip the cilantro for Rachel, and avoid shellfish entirely because Zane is allergic."
     seed: *household
     turns: ["I'm hosting a small dinner Saturday.", "Rachel and Zane are coming — what should I avoid serving?"]
     expect:

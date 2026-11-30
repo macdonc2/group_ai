@@ -115,6 +115,8 @@ export interface EvalSuite {
   name: string;
   kind: 'agent' | 'research';
   description: string;
+  claim?: string; // what a pass on the suite supports
+  does_not_show?: string; // and what it does not
   rubrics: string[];
   cases: string[];
 }
@@ -277,6 +279,8 @@ export interface RunComparison {
   regressions: string[];
   fixes: string[];
   paired?: PairedComparison;
+  // whether both runs were graded against the same cases, scoring and rubrics (evals/provenance.py)
+  provenance?: { comparable: boolean | null; known: boolean; changed_cases: string[]; scoring_changed: boolean | null; changed_rubrics: string[]; note: string };
 }
 
 export interface PairedComparison {

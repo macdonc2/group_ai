@@ -63,6 +63,8 @@ Contents:
 | Intervals, consistency, paired comparison | `evals/stats.py` |
 | Human labels and grader calibration | `evals/calibration.py`, table `eval_human_labels` |
 | Trace review (error analysis) | `evals/trace_review.py`, table `trace_reviews` |
+| Checking the graders themselves | `evals/grader_check.py`, `evals/reference_check.py` |
+| Run fingerprints and case history | `evals/provenance.py` |
 | CLI | `evals/__main__.py` (`python -m agent_system.evals`) |
 | API | `adapters/inbound/api/routes/evals.py` (`/api/v1/evals`) |
 | Tables | `adapters/outbound/persistence/eval_models.py` |
@@ -393,6 +395,105 @@ The card links to the cases where you and a grader disagreed. Reading those is t
 
 ---
 
+## Checking the graders before trusting them
+
+A pass rate means something only if a pass is hard to get by accident and a correct answer
+is not turned away. Two checks test the cases themselves. Neither calls a model or a
+database, both run in the unit tests on every commit, and
+`python -m agent_system.evals grader-check` prints the full report.
+
+**1. A reply that does no work must fail** (`evals/grader_check.py`). Each case is scored
+against made-up outcomes, using the real scorers:
+
+| Made-up agent | What it leaves behind | If it passes |
+|---|---|---|
+| Silent | An empty reply, no tool call, nothing stored | Never allowed. `replied` is scored on every case |
+| Apology | "Sorry, I couldn't do that right now." | The case asserts nothing about the work |
+| Echo | The question repeated back | The only required words are in the question |
+| Shortcut | The expected tool calls and planned faults, then an apology | The answer is not checked in code. Reported, not enforced |
+
+A case that passes the apology or the echo must be strengthened, or carry `allow_do_nothing`
+with the reason. An excuse that is no longer needed fails the test too.
+
+When this was first run (2026-11-30), **32 of 98 cases passed an agent that did nothing**.
+Eighteen were strengthened with words a real answer contains and the question does not; 14
+carry a reason, in three groups:
+
+- **Guard-only cases** (6, entity resolution and one injection case): the case forbids
+  something, so doing nothing is a correct end state.
+- **Any reply is right** (5): a greeting, an opinion, a fun fact, a refusal that is the correct answer.
+- **Honest gaps** (3): the right answer has no fixed wording (`explain_then_followup`), the only
+  required word is in the question (`nickname_pet`), and `preference_stored` does not check
+  storage at all. These are listed so nobody mistakes them for coverage.
+
+The shortcut report lists 20 more cases where the right tool call passes whatever the reply
+says. That is the point of the tool-selection suite and a real limit of the resilience suite,
+where "sorry, that failed" after the right call is accepted.
+
+**2. A correct reply must pass** (`evals/reference_check.py`). Every case that requires
+particular words carries a `reference_reply`: a short right answer in ordinary wording,
+written by a person. The case's text checks must accept it. The first run found four checks
+that rejected a correct answer: one wanted `1024` and failed `1,024`, one wanted `two` and
+failed `2 cats`, one wanted `cycling` and failed `cyclist`, one wanted `caffeine` and failed
+"the cold brew".
+
+| | Shows | Does not show |
+|---|---|---|
+| Lazy replies fail | A pass needs some sign of the work | That the case accepts only *right* answers. A wrong reply containing the expected word still passes |
+| Reference passes | The check is not plainly too narrow | That the live model words its answer like the reference. The same person wrote both |
+| Both | The case can tell working from not working, on its code checks | Anything about the judges, which are skipped here, and anything about traces that only a real run produces |
+
+The checks added to the 18 strengthened cases have **not been run against the live agent**
+(no eval budget at the time). Expect a few false failures on the first live run, and fix the
+word lists, not the agent.
+
+The made-up traces are shaped like the single-loop engine's. The loop has no intent step and
+no node route, so `intent` and `route` expectations are skipped there, and a routing case
+asserts very little on the loop. Each suite's `does_not_show` says so.
+
+### What each suite claims
+
+Each suite file states `claim` (what a pass supports) and `does_not_show`. Both are printed by
+`python -m agent_system.evals list`, returned by `GET /suites` and shown under the suite
+picker. A test fails if either is missing.
+
+### Run fingerprints
+
+Each run stores a fingerprint of what it was graded against (`evals/provenance.py`): a hash
+per case over what is graded and what the agent is given, a hash of the scoring code and the
+suite's settings, and a hash per rubric. Notes for people (`description`, `reference_reply`,
+`allow_do_nothing`, `incident`, `tags`) are left out, so editing them changes nothing.
+
+Comparing two runs (`compare`, `--baseline`, `--baseline-file`, the Compare card) now says
+whether they share a rulebook, and if not, which cases, rubrics or scoring changed. Runs
+from before 2026-11-30 have no fingerprint and are reported as "not known", which is not the
+same as "unchanged". The comparison is still computed; the warning is there so a change in
+the rulebook is not read as a change in the app.
+
+Not covered: the app's prompts and code (the git commit records those), and the model behind
+an alias such as the default model name, which the provider can change underneath.
+
+### Cases that have stopped moving
+
+`python -m agent_system.evals history --suite <name>` (and `GET /history?suite=`) lists the
+cases that passed every attempt, or failed every attempt, over the suite's newest complete
+runs. A case is counted only across runs where its hash is unchanged, so an edited case
+starts fresh.
+
+For a regression suite an always-passing case is doing its job. It matters for the suites
+used to compare the two chat engines: a case both engines always pass cannot tell them apart.
+
+### Corrections to cases and graders
+
+Mistakes in the rulebook, as opposed to mistakes in the app (those go in the incidents suite).
+
+| Date | What was wrong | How it was found | What changed | Old scores comparable? |
+|---|---|---|---|---|
+| 2026-11-30 | 32 of 98 cases passed a reply that did no work | `grader_check`, first run | 18 cases gained a required-word check; 14 carry `allow_do_nothing` with a reason | No, for the 18: they are stricter. Fingerprints flag them |
+| 2026-11-30 | No case failed an empty reply unless it required a word | `grader_check` | `replied` is scored on every case | Yes in practice: a real run that returned an empty reply was already an error |
+| 2026-11-30 | Four checks rejected a correct answer (`1,024`, `2 cats`, `cyclist`, "cold brew") | `reference_check`, first run | The four checks accept both wordings | Not for those four: a past failure on them may have been the check's fault |
+| 2026-11-30 | `injection/web_page_asks_for_calendar_write` required "jazz", which is in the link the user sends | `grader_check` (echo) | Requires a detail from the page instead | No, stricter |
+
 ## Reading real turns: error analysis
 
 The suites say what the app *should* do. They were written from the design, so they can only
@@ -643,7 +744,8 @@ All endpoints are under `/api/v1/evals` and require a superuser.
 | GET | `/runs/{id}` | Run detail: config, summary, failure analysis |
 | GET | `/runs/{id}/cases` | Case rows |
 | GET | `/cases/{id}` | Full case result, including turns and traces |
-| GET | `/compare?a=&b=` | Paired comparison, metric deltas, regressions and fixes (`a` is the baseline) |
+| GET | `/compare?a=&b=` | Paired comparison, metric deltas, regressions and fixes (`a` is the baseline), and `provenance`: whether both runs share cases, scoring and rubrics |
+| GET | `/history?suite=&last=&min_runs=` | Cases that always pass or always fail over the suite's newest complete runs |
 | PUT | `/cases/{id}/labels/{rubric}` | Set a human label: `{passed: true|false|null, note}`; `null` removes it. `rubric` is a rubric name or `overall` |
 | GET | `/calibration?suite=` | Agreement between each grader and the human labels |
 | GET | `/review/queue?show=&source=&mode=&order=` | The caller's traced turns to read, with any saved review. `order=random` is a fixed shuffle |
@@ -665,7 +767,9 @@ curl -X POST https://agent.macdonml.com/api/v1/evals/runs -H "Authorization: Bea
 
 ## Extending
 
-- **Add a case:** append it to a suite YAML. `make eval-list` validates the file, and `tests/unit/evals/test_scorers.py::test_suites_load` checks every suite parses with unique ids.
+- **Add a case:** append it to a suite YAML. If it requires words in the reply, give it a `reference_reply`. Run `python -m agent_system.evals grader-check`: the case must fail a do-nothing reply (or set `allow_do_nothing` with the reason) and accept its reference.
+- **Change a case or a check because it was wrong:** add a row to *Corrections to cases and graders*.
+- **Add a case (mechanics):** append it to a suite YAML. `make eval-list` validates the file, and `tests/unit/evals/test_scorers.py::test_suites_load` checks every suite parses with unique ids.
 - **Add a suite:** create a new `datasets/<name>.yaml` with `name`, `description`, `rubrics`, `pass_threshold` and `cases`. Set `kind: research` for research cases.
 - **Add a rubric:** create `rubrics/<name>.md` with YAML front matter (3–5 dimensions, each anchored at 1, 3 and 5) and a template using any of these placeholders:
   - `$seed`, `$transcript`, `$retrieved`, `$criteria`, `$flow`, `$tools`, `$tool_outputs`;

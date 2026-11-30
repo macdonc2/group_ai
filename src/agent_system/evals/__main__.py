@@ -92,11 +92,13 @@ async def _run(args: argparse.Namespace) -> int:
                     attempts = await _attempts(session, run_id)
                     if args.baseline_file:
                         code = max(code, _compare_with_file(args.baseline_file, suite, run_id, attempts,
-                                                            args.fail_on_regression))
+                                                            args.fail_on_regression,
+                                                            (run.config or {}).get("fingerprint")))
                     # an interrupted or errored run is not a result worth comparing against later
                     if args.export and run.status == "complete":
                         baseline_file.save(args.export, suite,
-                                           baseline_file.entry(run_id, run.git_sha, run.summary, attempts))
+                                           baseline_file.entry(run_id, run.git_sha, run.summary, attempts,
+                                                               (run.config or {}).get("fingerprint")))
     finally:
         await shutdown_container()
     return code
@@ -115,15 +117,19 @@ async def _attempts(session, run_id: str) -> dict[str, list[bool]]:
 
 async def _compare_with(session, baseline: str, run_id: str, fail_on_regression: bool) -> int:
     """Print the paired comparison against `baseline`; return 1 if it is clearly worse and that should fail."""
-    from agent_system.evals import stats
+    from agent_system.adapters.outbound.persistence import EvalRunModel
+    from agent_system.evals import provenance, stats
 
     paired = stats.paired_comparison(await _attempts(session, baseline), await _attempts(session, run_id))
     _print_paired(baseline, run_id, paired)
+    base_run, this_run = await session.get(EvalRunModel, baseline), await session.get(EvalRunModel, run_id)
+    print("  " + provenance.compare((getattr(base_run, "config", None) or {}).get("fingerprint"),
+                                    (getattr(this_run, "config", None) or {}).get("fingerprint"))["note"])
     return 1 if fail_on_regression and paired["verdict"] == "worse" else 0
 
 
 def _compare_with_file(path: str, suite: str, run_id: str, attempts: dict[str, list[bool]],
-                       fail_on_regression: bool) -> int:
+                       fail_on_regression: bool, fingerprint: dict | None = None) -> int:
     """Like `_compare_with`, but the baseline is a suite entry in a file written by `--export`."""
     from agent_system.evals import baseline_file, stats
 
@@ -134,6 +140,9 @@ def _compare_with_file(path: str, suite: str, run_id: str, attempts: dict[str, l
     paired = stats.paired_comparison(baseline_file.attempts_of(base), attempts)
     label = f"{base.get('run_id')} (commit {(base.get('git_sha') or 'unknown')[:9]}, {base.get('recorded_at')})"
     _print_paired(label, run_id, paired)
+    from agent_system.evals import provenance
+
+    print("  " + provenance.compare(base.get("fingerprint"), fingerprint)["note"])
     return 1 if fail_on_regression and paired["verdict"] == "worse" else 0
 
 
@@ -163,10 +172,61 @@ async def _compare(args: argparse.Namespace) -> int:
         await shutdown_container()
 
 
+async def suite_history(session, suite: str, last: int = 10, min_runs: int = 3) -> dict:
+    """`provenance.case_history` over the newest complete runs of `suite` in the database."""
+    from sqlalchemy import desc, select
+
+    from agent_system.adapters.outbound.persistence import EvalRunModel
+    from agent_system.evals import provenance
+
+    runs = (await session.execute(
+        select(EvalRunModel).where(EvalRunModel.suite == suite, EvalRunModel.status == "complete")
+        .order_by(desc(EvalRunModel.started_at)).limit(last)
+    )).scalars()
+    data = [{"attempts": await _attempts(session, run.id), "fingerprint": (run.config or {}).get("fingerprint")}
+            for run in runs]
+    return provenance.case_history(data, min_runs=min_runs)
+
+
+async def _history(args: argparse.Namespace) -> int:
+    from agent_system.composition_root.container import get_container, shutdown_container
+
+    try:
+        container = await get_container()
+        async with container.database.session() as session:
+            out = await suite_history(session, args.suite, args.last, args.min_runs)
+    finally:
+        await shutdown_container()
+    print(f"{args.suite}: {out['runs']} complete runs read; a case needs {out['min_runs']} runs to be counted")
+    for key, label in (("always_pass", "always passes (a regression check now, not a measure of progress)"),
+                       ("always_fail", "always fails (an unfixed failure, or a broken case)"),
+                       ("mixed", "mixed"), ("too_few_runs", "too few runs to say")):
+        print(f"  {label}: {len(out[key])}" + (f"  {', '.join(out[key])}" if out[key] else ""))
+    return 0
+
+
+def _grader_check(_: argparse.Namespace) -> int:
+    """Check the graders themselves. No model, no database. Exit 1 if a case is too weak, an
+    excuse is stale, a reference reply is rejected or a wording-checked case has no reference."""
+    from agent_system.evals import grader_check, reference_check
+
+    lazy, refs = grader_check.check_all(), reference_check.check_all()
+    print(grader_check.report(lazy))
+    print(reference_check.report(refs))
+    bad = (sum(c.weak or c.stale_excuse for c in lazy), sum(c.too_strict or c.missing for c in refs))
+    print("OK: every case fails a do-nothing reply or says why not, and accepts its reference reply."
+          if not any(bad) else f"FAILED: {bad[0]} weak or stale, {bad[1]} too strict or without a reference.")
+    return 1 if any(bad) else 0
+
+
 async def _calibration(args: argparse.Namespace) -> int:
     from sqlalchemy import select
 
-    from agent_system.adapters.outbound.persistence import EvalCaseResultModel, EvalHumanLabelModel, EvalRunModel
+    from agent_system.adapters.outbound.persistence import (
+        EvalCaseResultModel,
+        EvalHumanLabelModel,
+        EvalRunModel,
+    )
     from agent_system.composition_root.container import get_container, shutdown_container
     from agent_system.evals.calibration import calibrate, rows_for_result
     from agent_system.evals.schema import list_suites, load_suite
@@ -255,6 +315,12 @@ def main() -> None:
     cmp_.add_argument("baseline")
     cmp_.add_argument("run")
     cmp_.add_argument("--fail-on-regression", action="store_true")
+    sub.add_parser("grader-check", help="Check the graders: lazy replies must fail, reference replies must pass "
+                                        "(no model, no database)")
+    hist = sub.add_parser("history", help="Cases that always pass or always fail over a suite's stored runs")
+    hist.add_argument("--suite", required=True)
+    hist.add_argument("--last", type=int, default=10, help="How many of the newest complete runs to read")
+    hist.add_argument("--min-runs", type=int, default=3)
     cal = sub.add_parser("calibration", help="Agreement between the graders and the human labels")
     cal.add_argument("--suite")
     gq = sub.add_parser("graph-qa", help="Run the graph explorer agent against the synthetic graph fixture")
@@ -275,8 +341,13 @@ def main() -> None:
             s = load_suite(name)
             n = len(s.research_cases) if s.kind == "research" else len(s.cases)
             print(f"{name:<20} {s.kind:<8} {n:>3} cases  rubrics={','.join(s.rubrics)}  {s.description}")
+            print(f"{'':<20} a pass shows: {s.claim}\n{'':<20} it does not show: {s.does_not_show}")
         print(f"\nrubrics: {', '.join(list_rubrics())}")
         return
+    if args.cmd == "grader-check":
+        sys.exit(_grader_check(args))
+    if args.cmd == "history":
+        sys.exit(asyncio.run(_history(args)))
     if args.cmd == "compare":
         sys.exit(asyncio.run(_compare(args)))
     if args.cmd == "calibration":

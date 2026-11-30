@@ -123,6 +123,12 @@ class EvalCase(BaseModel):
     calendar_fixture: list[FixtureCalendarEntry] | None = None  # the user's Google Calendar (no network)
     tool_faults: list[ToolFault] = Field(default_factory=list)  # tools made to fail on purpose (evals/tool_faults.py)
     incident: str | None = None  # the production failure this case guards against, and the commit that fixed it
+    # Why a reply that does no work is allowed to pass this case's code checks (evals/grader_check.py).
+    # Leave unset: the grader check then requires that an empty reply, an apology and an echo all fail.
+    allow_do_nothing: str | None = None
+    # A short correct answer in ordinary wording, written by a person. The case's text checks must accept
+    # it (evals/reference_check.py); never shown to the agent or a judge.
+    reference_reply: str | None = None
     expect: Expect = Field(default_factory=Expect)  # applies to the LAST turn (entities: final KG state)
     rubrics: list[str] | None = None  # override the suite's rubrics
 
@@ -139,6 +145,10 @@ class ResearchCase(BaseModel):
 class Suite(BaseModel):
     name: str
     description: str = ""
+    # What a pass on this suite supports, in one sentence, and what it does not. A score is evidence for
+    # the first and for nothing wider; both are shown wherever the suite is listed.
+    claim: str = ""
+    does_not_show: str = ""
     kind: Literal["agent", "research"] = "agent"
     rubrics: list[str] = Field(default_factory=list)
     pass_threshold: float = 3.5  # mean judge score (1-5) needed to pass, when judged

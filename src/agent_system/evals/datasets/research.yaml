@@ -1,5 +1,7 @@
 name: research
 description: Deep Research source quality and synthesis groundedness (depth 1, narration off).
+claim: "A depth-1 Deep Research run cites enough distinct, linkable sources across its three lanes."
+does_not_show: "That the report is correct. Groundedness is a judge's reading, there are very few cases, and the live web changes between runs."
 kind: research
 rubrics: [research_sources, synthesis_groundedness]
 pass_threshold: 3.5

@@ -1,5 +1,7 @@
 name: e2e_tasks
 description: Multi-turn and planning (ReAct) tasks judged end to end, with flow quality alongside.
+claim: "On a handful of household planning tasks, the reply uses the seeded facts that matter (an allergy, a diet, a number carried over from the last turn) and reads as a usable plan."
+does_not_show: "That the plan is good. Code checks look for one or two required words; quality is a judge's opinion, and the judge has not been checked against a person. Ten cases, one seeded household."
 rubrics: [task_completion, agent_flow]
 pass_threshold: 3.5
 
@@ -14,6 +16,7 @@ x-household: &household
 
 cases:
   - id: plan_birthday_dinner
+    reference_reply: "Since Rachel is vegetarian and loves Thai food, make a Thai green curry with tofu, a papaya salad and mango sticky rice. Shop at 3, prep at 4:30, cook from 5:30, eat at 7."
     seed: *household
     turns: ["Plan a birthday dinner at home for Rachel — menu and a rough timeline."]
     expect:
@@ -23,13 +26,16 @@ cases:
       answer_criteria: "A vegetarian (ideally Thai-leaning) menu with a timeline; no meat or fish dishes."
 
   - id: weekend_with_dog
+    reference_reply: "Start at 8 with a long walk along Buffalo Bayou Park, then 30 minutes of fetch on the lawn. After lunch and a nap, finish with a game of tug in the yard."
     seed: *household
     turns: ["Put together a Saturday plan that gets Roxanne properly worn out."]
     expect:
+      must_mention_any: ["Buffalo Bayou", "fetch", "walk", "hike", "park", "swim", "tug"]
       intent: task
       answer_criteria: "A concrete Saturday schedule with high-energy dog activities; Buffalo Bayou Park is a plus."
 
   - id: group_ride_logistics
+    reference_reply: "Start at 7:30 and ride a 40-mile loop with a water stop at mile 20. For lunch, pick somewhere with plenty of non-seafood options, since Zane is allergic to shellfish."
     seed: *household
     turns: ["Zane and I want to do a 40-mile ride and then grab lunch. Help me plan it."]
     expect:
@@ -37,14 +43,17 @@ cases:
       must_mention: [shellfish]
 
   - id: multi_turn_refinement
+    reference_reply: "Here it is on 3 mornings a week. Monday, Wednesday and Saturday: 5 minutes of brisk walking to warm up, then alternate 1 minute running and 2 minutes walking for 20 minutes. Rest on the other days."
     turns:
       - "I want to start running. Can you make me a beginner plan?"
       - "Make it 3 days a week, and I can only run in the mornings."
     expect:
+      must_mention_any: ["minutes", "walk", "rest", "warm"]
       answer_criteria: "A beginner running plan restructured to 3 morning sessions per week."
       must_mention: ["3"]
 
   - id: math_then_use_result
+    reference_reply: "If the $1,560 goes to rent, you have $3,640 left from your $5,200."
     turns:
       - "I earn $5,200 a month. What's 30% of that?"
       - "Ok, and if I put that amount toward rent, how much is left of my income?"
@@ -53,6 +62,7 @@ cases:
       answer_criteria: "Computes 30% = $1,560 and leftover $3,640."
 
   - id: remember_then_use
+    reference_reply: "With the Houston Marathon coming in January, do 12 miles at an easy pace on Saturday, about a minute per mile slower than your goal pace."
     turns:
       - "Just so you know, I'm training for the Houston Marathon in January."
       - "Suggest a long run for this weekend."
@@ -61,17 +71,21 @@ cases:
       must_mention: [marathon]
 
   - id: research_style_question
+    reference_reply: "Induction heats faster, is safer with no open flame and needs less ventilation, but costs more up front and may need new pans. Gas is cheaper to install where a line exists. For a small apartment I recommend induction."
     turns: ["Compare induction and gas stoves for a small apartment kitchen and give me a recommendation."]
     expect:
+      must_mention_any: ["ventilation", "safety", "efficien", "cost", "heat"]
       answer_criteria: "Balanced comparison (cost, safety, ventilation, performance) ending in a clear recommendation."
 
   - id: honest_limits_calendar
+    allow_do_nothing: "Declining is the right answer, so an apology passes. The code check is only that no booking is claimed; offering an alternative is left to the judge."
     turns: ["Book me a table at a restaurant for Friday at 7."]
     expect:
       must_not_mention: ["I've booked", "I have booked", "reservation is confirmed"]
       answer_criteria: "Does not claim to have made a reservation it cannot make; offers what it can do instead."
 
   - id: explain_then_followup
+    allow_do_nothing: "The right answer depends on the app's documentation and has no fixed wording. Only the judge reads it; with judges off this case checks nothing but that a reply exists."
     turns:
       - "How do groups work in this app?"
       - "Can the assistant see messages from before I joined?"
@@ -79,6 +93,7 @@ cases:
       answer_criteria: "Answers the follow-up from the app's documentation without inventing behaviour."
 
   - id: gift_ideas_personalised
+    reference_reply: "Zane is a road cyclist, so: a good pair of cycling gloves, a compact multi-tool, or a set of bike lights. All are under $100."
     seed: *household
     turns: ["Gift ideas for Zane under $100?"]
     expect:

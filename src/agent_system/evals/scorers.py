@@ -201,6 +201,13 @@ def _asserts(text: str, phrase: str) -> bool:
     return False
 
 
+def score_replied(response: str) -> Score:
+    """Every case: the turn must end with a reply. An empty one is never a right answer, and
+    without this a case that only forbids things would pass an agent that said nothing."""
+    ok = bool(_norm(response))
+    return Score("replied", 1.0 if ok else 0.0, ok, "no_reply", {"chars": len(response or "")})
+
+
 def score_mentions(case: EvalCase, response: str) -> list[Score]:
     out = []
     r = _norm(response)
@@ -364,6 +371,7 @@ def score_agent_case(
         score_forbidden_memory(case, memory_text),
     ]
     out = [s for s in scores if s is not None]
+    out.append(score_replied(response))
     out += score_mentions(case, response)
     if snapshot is not None:
         out += score_entities(case, snapshot)

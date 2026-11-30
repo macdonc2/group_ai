@@ -36,8 +36,9 @@ def load(path: str | Path) -> dict[str, dict[str, Any]]:
 
 
 def entry(run_id: str, git_sha: str | None, summary: dict[str, Any],
-          attempts: dict[str, list[bool]]) -> dict[str, Any]:
+          attempts: dict[str, list[bool]], fingerprint: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
+        "fingerprint": fingerprint,  # what the run was graded against (evals/provenance.py)
         "run_id": run_id,
         "git_sha": git_sha,
         "recorded_at": datetime.now(UTC).isoformat(timespec="seconds"),

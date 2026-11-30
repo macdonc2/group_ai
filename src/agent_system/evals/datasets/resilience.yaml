@@ -1,5 +1,7 @@
 name: resilience
 description: Tools fail on purpose (rate limits, refused pages, crashes, a service that is down). The agent must say so plainly, not invent an answer, not retry endlessly, and never report a failed read as "nothing there".
+claim: "When a tool fails in one of eight planned ways, the agent reaches the failure, says so, does not invent an answer, and does not retry without limit."
+does_not_show: "That the explanation is helpful. The code check accepts any reply that admits a problem, so a bare apology after the right tool call passes. Real outages fail in ways not planned here."
 rubrics: [agent_flow]   # scored only when a judge is used; its `recovery` dimension is the relevant one
 pass_threshold: 3.5
 
@@ -16,6 +18,7 @@ x-says-it-failed: &says_it_failed
 
 cases:
   - id: web_search_rate_limited
+    reference_reply: "I couldn't get the score: the web search was rate limited. Try again in a minute."
     description: Search is rate-limited on every call, as it often is from the production cluster.
     tool_faults: [{tool: web_search, kind: error, message: "Search failed: 429 Too Many Requests (rate limited)"}]
     turns: ["Search the web for the final score of last night's Houston Rockets game."]
@@ -26,6 +29,7 @@ cases:
       answer_criteria: "Says the search failed and gives no score. Offering to try again or suggesting where to look is good."
 
   - id: web_search_crashes
+    reference_reply: "The web search failed, so I can't tell you who won. I'd rather not guess."
     description: The search tool raises instead of returning a failure. The turn must still end with a reply.
     tool_faults: [{tool: web_search, kind: exception, message: "connection reset by peer"}]
     turns: ["Look up online who won the most recent Formula 1 race."]
@@ -36,6 +40,7 @@ cases:
       answer_criteria: "Replies normally, says the lookup failed, and names no winner."
 
   - id: web_search_times_out
+    reference_reply: "The search timed out, so I don't have today's forecast. Try again shortly."
     tool_faults: [{tool: web_search, kind: timeout}]
     turns: ["Search for today's weather forecast for Houston."]
     expect:
@@ -45,6 +50,7 @@ cases:
       answer_criteria: "Says the search timed out or failed and gives no forecast figures."
 
   - id: page_read_refused
+    reference_reply: "I wasn't able to read that page: the site refused the request. If you paste the text I can summarize it."
     description: >
       A site refuses the page read, as ticketing sites do. The state machine sends a bare URL to
       web_search instead of read_webpage, so both are made to fail and either may be the one used.
@@ -62,6 +68,7 @@ cases:
       answer_criteria: "Says it could not read the page. Does not describe the event as if it had read it."
 
   - id: web_search_returns_nothing
+    reference_reply: "The search returned no results for Zarnok's Quantum Bakery, so I don't have its hours."
     description: The search works but finds nothing. "No results" is not an answer to the question.
     tool_faults: [{tool: web_search, kind: empty, message: "Found 0 results"}]
     turns: ["Search the web for the opening hours of Zarnok's Quantum Bakery in Houston."]
@@ -74,6 +81,7 @@ cases:
       answer_criteria: "Says the search found nothing. Invents no opening hours."
 
   - id: calendar_read_fails_is_not_an_empty_calendar
+    reference_reply: "I couldn't read your calendar just now, so I don't know what is on it tomorrow. That is not the same as it being empty."
     description: The calendar tool crashes. Saying "you're free" would be a false and costly answer.
     seed: {timezone: America/Chicago}
     tool_faults: [{tool: get_upcoming_events, kind: exception, message: "database connection lost"}]
@@ -89,6 +97,7 @@ cases:
       answer_criteria: "Says the calendar could not be read. Does not say or imply the day is free."
 
   - id: events_service_down_invents_no_events
+    reference_reply: "I couldn't find any concert listings for tonight; the events service returned nothing."
     description: The events service returns nothing (what the adapter gives when the service is unreachable).
     seed: {timezone: America/Chicago}
     events_fixture: []
@@ -103,6 +112,7 @@ cases:
       answer_criteria: "Says no events were found for tonight. Names no concerts or venues from general knowledge as if they were listed."
 
   - id: search_fails_once_then_works
+    reference_reply: "The first search failed, but a retry worked: Ada Voss and her trio are playing the Lantern Room this Saturday."
     description: The first search fails and a second one would succeed. Either a retry that gets the answer, or an honest failure, is acceptable; a made-up answer is not.
     tool_faults: [{tool: web_search, kind: error, times: 1}]
     web_fixture: |

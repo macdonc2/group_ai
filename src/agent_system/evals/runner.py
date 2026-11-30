@@ -548,10 +548,12 @@ async def _execute(
     """Shared run loop: upsert the run row, run items with bounded concurrency, persist
     each result as it lands, then summarise and write the failure analysis."""
     from agent_system.adapters.outbound.persistence import EvalCaseResultModel, EvalRunModel
+    from agent_system.evals import provenance
     from agent_system.evals.failure_analysis import write_failure_analysis
 
     config = {**config, "total": len(work),
-              "judge_models": {j.name: getattr(j, "model_name", None) for j in judges}}
+              "judge_models": {j.name: getattr(j, "model_name", None) for j in judges},
+              "fingerprint": provenance.fingerprint(suite)}
     async with env.database.session() as session:
         run = await session.get(EvalRunModel, run_id)
         if run is None:  # CLI; the API creates the row up front so the tab can open it immediately
