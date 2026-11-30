@@ -84,6 +84,7 @@ export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
                 {item.kind === 'conversation' && <span>· {item.turns} {item.turns === 1 ? 'turn' : 'turns'}</span>}
                 {item.error && <span className={cn('inline-flex items-center gap-0.5', !active && 'text-red-600 dark:text-red-400')}><AlertTriangle size={11} /> {item.error}</span>}
                 {item.tools > 0 && <span>· {item.tools} {item.tools === 1 ? 'tool' : 'tools'}</span>}
+                {!!item.auto_flags && <span className={cn(!active && 'text-amber-700 dark:text-amber-300')} title="A search query carried a number the model was not given">· search flagged</span>}
                 {item.last_at && <span className="ml-auto">{formatTimestamp(new Date(item.last_at + 'Z'))}</span>}
               </div>
               {review && review.failure_modes.length > 0 && (

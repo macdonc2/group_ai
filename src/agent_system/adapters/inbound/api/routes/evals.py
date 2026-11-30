@@ -489,6 +489,7 @@ async def review_queue(
     fixed shuffle (see `trace_review.shuffled`), so reading from the top samples the whole
     window instead of the newest conversations.
     """
+    from agent_system.evals.search_grounding import check_turns
     from agent_system.evals.trace_review import normalise_mode, shuffled, unit_for
 
     await _carry_over_turn_reviews(session, token.user_id)
@@ -540,8 +541,11 @@ async def review_queue(
     def item(u: dict[str, Any]) -> dict[str, Any]:
         traces = [details.get(tid) or {} for tid in u["trace_ids"]]
         errors = [t.get("error") for t in traces if t.get("error")]
+        flags = [f for f in check_turns([{"user": t.get("user_input"), "response": t.get("response"), "trace": t}
+                                         for t in traces]) if f.failed]
         return {
             "id": u["id"], "kind": u["kind"], "source": u["source"], "title": u["title"], "turns": u["turns"],
+            "auto_flags": len(flags),  # search queries carrying a number the model was not given
             "errors": len(errors), "error": errors[0] if errors else None,
             "tools": sum(len(t.get("tool_calls") or []) for t in traces),
             "cost_usd": round(u["cost_usd"], 6), "last_at": u["last_at"].isoformat() if u["last_at"] else None,
@@ -633,8 +637,76 @@ async def review_unit(token: RequireSuperuser, session: SessionDep, id: str = Qu
     if loaded is None:
         raise HTTPException(status_code=404, detail="Not found")
     unit, turns = loaded
+    from agent_system.evals.search_grounding import check_turns
+
     return {"id": unit.id, "kind": unit.kind, "source": unit.source, "conversation_id": unit.conversation_id,
-            "turns": turns, "review": _review_out(await _review_row(session, unit, token.user_id))}
+            "turns": turns, "review": _review_out(await _review_row(session, unit, token.user_id)),
+            # what the code checks see in this conversation, shown beside the turn they are about
+            "checks": [{"check": "search_grounding", "turn": f.turn, "query": f.query, "numbers": list(f.numbers),
+                        "names": list(f.names), "failed": f.failed} for f in check_turns(turns)]}
+
+
+@router.get("/review/unit/case")
+async def draft_regression_case(token: RequireSuperuser, session: SessionDep,
+                                id: str = Query(max_length=120)) -> dict[str, Any]:
+    """A draft eval case from one of the caller's reviewed conversations, as YAML to copy and
+    rewrite. Nothing is stored: the repository is public and this is a real conversation."""
+    import yaml
+
+    from agent_system.evals.search_grounding import check_turns
+    from agent_system.evals.trace_review import draft_case
+
+    loaded = await _load_unit(session, id, token.user_id)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    unit, turns = loaded
+    review = await _review_row(session, unit, token.user_id)
+    first_bad = getattr(review, "first_bad_trace_id", None) if review is not None else None
+    draft = draft_case(turns, note=review.note if review is not None else "",
+                       failure_modes=list(review.failure_modes or []) if review is not None else [],
+                       first_bad_trace_id=first_bad, ungrounded_search=any(f.failed for f in check_turns(turns)))
+    text = yaml.safe_dump([draft["case"]], sort_keys=False, allow_unicode=True, width=100)
+    return {**draft, "yaml": "".join(f"# TODO: {line}\n" for line in draft["todo"]) + text}
+
+
+@router.get("/review/checks")
+async def review_checks(token: RequireSuperuser, session: SessionDep,
+                        mode: str = Query(max_length=60, description="The failure mode to compare the check with")) -> dict[str, Any]:
+    """How the search check lines up with the caller's own labels for one failure mode.
+
+    The caller's reviewed units are the answer key. Counts are over units that contain a web
+    search; the others are left out because the check has nothing to say about them.
+    """
+    from agent_system.evals.search_grounding import SEARCH_TOOLS, agreement, check_turns
+    from agent_system.evals.trace_review import normalise_mode, unit_for
+
+    await _carry_over_turn_reviews(session, token.user_id)
+    wanted = normalise_mode(mode)
+    reviews = await _reviews_by_unit(session, token.user_id)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for t in (await session.execute(
+            select(TurnTraceModel).where(TurnTraceModel.user_id == token.user_id)
+            .order_by(TurnTraceModel.created_at).limit(5000))).scalars():
+        unit_id = unit_for(t.source, t.conversation_id, t.id).id
+        if unit_id in reviews:
+            trace = t.trace or {}
+            grouped.setdefault(unit_id, []).append({"user": trace.get("user_input") or t.user_input,
+                                                    "response": trace.get("response"), "trace": trace})
+    units, rows = [], []
+    for unit_id, turns in grouped.items():
+        review = reviews[unit_id]
+        if review.passed is None:
+            continue  # no verdict: not part of the answer key
+        modes = list(review.failure_modes or [])
+        units.append({"turns": turns, "failure_modes": modes, "passed": review.passed})
+        if any(c.get("tool") in SEARCH_TOOLS for turn in turns for c in turn["trace"].get("tool_calls") or []):
+            flagged = any(f.failed for f in check_turns(turns))
+            labelled = wanted in modes
+            if flagged or labelled:
+                rows.append({"id": unit_id, "flagged": flagged, "labelled": labelled, "passed": review.passed})
+    return {"check": "search_grounding", "mode": wanted, **agreement(units, wanted), "units": rows,
+            "note": ("Measured on the same conversations the check was designed from, so it flatters the check. "
+                     "The number that counts is how it does on conversations reviewed after today.")}
 
 
 @router.put("/review/unit")

@@ -187,3 +187,58 @@ def summarise(reviews: Sequence[Review], traces_by_source: dict[str, int] | None
         "sources": [{"source": s, "traces": (traces_by_source or {}).get(s, 0), "reviewed": reviewed_by_source.get(s, 0)}
                     for s in sources],
     }
+
+
+# -- from a failed conversation to a draft regression case ------------------------------------
+
+PRIVACY_WARNING = ("This is your real conversation, and the repository is public. Rewrite the request, "
+                   "replace names and private details, and swap real businesses for made-up ones before committing.")
+
+
+def _slug(text: str, limit: int = 48) -> str:
+    words = "".join(ch.lower() if ch.isalnum() else " " for ch in text).split()
+    return "_".join(words)[:limit].strip("_") or "case"
+
+
+def draft_case(turns: Sequence[dict[str, Any]], *, note: str = "", failure_modes: Sequence[str] = (),
+               first_bad_trace_id: str | None = None, ungrounded_search: bool = False) -> dict[str, Any]:
+    """A starting point for an eval case, from a conversation a person marked as failed.
+
+    The turns run up to and including the first one that went wrong, since the turns before it
+    are the context that produced the failure and the ones after it are not needed to repeat
+    it. What code can read off the trace is filled in (the tools that ran, the engine, whether a
+    search query carried a number the model was not given). What only the reader knows is left
+    as a `todo`: the check that says what "wrong" was. Nothing is saved anywhere; the caller
+    shows it to the person, who rewrites it before it goes in a suite.
+    """
+    upto = len(turns)
+    if first_bad_trace_id:
+        upto = next((i + 1 for i, t in enumerate(turns) if t.get("trace_id") == first_bad_trace_id), upto)
+    kept = list(turns[:upto])
+    bad = kept[-1] if kept else {}
+    trace = bad.get("trace") or {}
+    tools = [c.get("tool") for c in trace.get("tool_calls") or [] if c.get("tool")]
+    expect: dict[str, Any] = {}
+    todo = ["Write the check that says what was wrong: must_mention / must_mention_any for words a right "
+            "answer contains and the question does not, must_not_mention for what it must not say."]
+    if tools:
+        expect["tool"] = sorted(set(tools))
+        todo.append(f"`tool` lists what ran in the failed turn ({', '.join(sorted(set(tools)))}). Keep only the "
+                    "tool a correct turn must call, or name the one that was missing.")
+    else:
+        todo.append("No tool ran in the failed turn. If one should have, set `tool` to it.")
+    if ungrounded_search:
+        expect["search_grounded"] = True
+    if any(c.get("tool") in ("web_search", "read_webpage") for c in trace.get("tool_calls") or []):
+        todo.append("Add a `web_fixture` with a made-up page, so the case never reaches the live web and the "
+                    "right answer exists only in that page.")
+    case: dict[str, Any] = {
+        "id": _slug(str(bad.get("user") or "")),
+        "description": " ".join(note.split())[:300],
+        "tags": list(failure_modes),
+        "turns": [str(t.get("user") or "") for t in kept],
+        "expect": expect,
+    }
+    if "ChatLoop" in (trace.get("path") or []):
+        case["engines"] = ["loop"]
+    return {"case": case, "todo": todo, "warning": PRIVACY_WARNING, "turns_kept": len(kept), "turns_total": len(turns)}

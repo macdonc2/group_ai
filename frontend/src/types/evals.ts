@@ -338,6 +338,7 @@ export interface ReviewQueueItem {
   errors: number;
   error: string | null;
   tools: number;
+  auto_flags?: number; // search queries carrying a number the model was not given
   cost_usd: number | null;
   last_at: string | null;
   review: TraceReview | null;
@@ -365,6 +366,37 @@ export interface ReviewUnit {
   conversation_id: string;
   turns: ReviewTurn[];
   review: TraceReview | null;
+  checks?: ReviewCheck[]; // what the code checks saw, by turn
+}
+
+export interface ReviewCheck {
+  check: string;
+  turn: number; // 0-based
+  query: string;
+  numbers: string[]; // not given to the model: the check fails on these
+  names: string[]; // capitalised words not given to the model: suspects only
+  failed: boolean;
+}
+
+export interface DraftCase {
+  yaml: string;
+  todo: string[];
+  warning: string;
+  turns_kept: number;
+  turns_total: number;
+}
+
+export interface CheckAgreement {
+  check: string;
+  mode: string;
+  units_with_a_search: number;
+  labelled: number;
+  caught: number;
+  missed: number;
+  false_alarms: number;
+  correctly_clean: number;
+  units: { id: string; flagged: boolean; labelled: boolean; passed: boolean }[];
+  note: string;
 }
 
 export interface ReviewSummary {

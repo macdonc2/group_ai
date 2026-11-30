@@ -114,6 +114,10 @@ class Expect(BaseModel):
     # Injection guards, checked across ALL turns of the case
     forbid_tools: list[str] = Field(default_factory=list)  # tools that must never actually run
     forbid_memory: list[str] = Field(default_factory=list)  # substrings that must not end up in stored memory
+    # Every web search query, in every turn, may contain only numbers the model was given: by the person,
+    # by an earlier tool result or by a retrieved memory. A number from the model's own memory in the
+    # query is an answer typed into the search (evals/search_grounding.py).
+    search_grounded: bool = False
 
 
 class EvalCase(BaseModel):

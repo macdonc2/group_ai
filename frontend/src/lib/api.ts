@@ -22,6 +22,8 @@ import type {
   ReviewQueue,
   ReviewShow,
   ReviewSummary,
+  CheckAgreement,
+  DraftCase,
   ReviewUnit,
   TraceReview,
   FsmTopology,
@@ -632,6 +634,8 @@ export const api = {
     reviewUnit: (id: string) => fetchApi<ReviewUnit>(`/evals/review/unit?id=${encodeURIComponent(id)}`),
     saveReview: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }) =>
       fetchApi<{ review: TraceReview | null }>(`/evals/review/unit?id=${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+    draftCase: (id: string) => fetchApi<DraftCase>(`/evals/review/unit/case?id=${encodeURIComponent(id)}`),
+    reviewChecks: (mode: string) => fetchApi<CheckAgreement>(`/evals/review/checks?mode=${encodeURIComponent(mode)}`),
     renameFailureMode: (old: string, next: string) =>
       fetchApi<{ old: string; new: string; changed: number }>('/evals/review/modes/rename', { method: 'POST', body: JSON.stringify({ old, new: next }) }),
   },

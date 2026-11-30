@@ -4,7 +4,8 @@ import remarkGfm from 'remark-gfm';
 import { AlertTriangle, ArrowLeft, Check, Loader2, Pencil, Plus, X } from 'lucide-react';
 import { cn, formatTimestamp } from '../../lib/utils';
 import { useReviewStore } from '../../stores/reviewStore';
-import type { ReviewSummary, ReviewTurn, ReviewUnit, TraceReview, TurnTrace } from '../../types';
+import { api } from '../../lib/api';
+import type { CheckAgreement, DraftCase, ReviewCheck, ReviewSummary, ReviewTurn, ReviewUnit, TraceReview, TurnTrace } from '../../types';
 import { TraceViewer } from './TraceViewer';
 import { fmtMs, fmtUsd } from './treeModel';
 
@@ -57,6 +58,7 @@ function ReviewDetail({ detail, known }: { detail: ReviewUnit; known: string[] }
               turn={turn}
               index={i}
               numbered={multi}
+              checks={(detail.checks ?? []).filter((c) => c.turn === i)}
               isFirstBad={!!turn.trace_id && turn.trace_id === firstBad}
               onMarkBad={multi && turn.trace_id ? () => markBad(turn.trace_id as string) : undefined}
             />
@@ -74,13 +76,14 @@ function ReviewDetail({ detail, known }: { detail: ReviewUnit; known: string[] }
           askForTurn={multi}
           unitLabel={detail.kind === 'conversation' ? 'conversation' : 'turn'}
         />
+        {detail.review?.passed === false && <DraftCasePanel unitId={detail.id} />}
       </div>
     </div>
   );
 }
 
-function TurnCard({ turn, index, numbered, isFirstBad, onMarkBad }: {
-  turn: ReviewTurn; index: number; numbered: boolean; isFirstBad: boolean; onMarkBad?: () => void;
+function TurnCard({ turn, index, numbered, checks, isFirstBad, onMarkBad }: {
+  turn: ReviewTurn; index: number; numbered: boolean; checks: ReviewCheck[]; isFirstBad: boolean; onMarkBad?: () => void;
 }) {
   const trace = turn.trace;
   const tools = trace?.tool_calls ?? [];
@@ -143,6 +146,19 @@ function TurnCard({ turn, index, numbered, isFirstBad, onMarkBad }: {
           </div>
         </Block>
       )}
+      {checks.length > 0 && (
+        <Block title="Automatic check: search queries">
+          <ul className="space-y-1 text-xs">
+            {checks.map((c, i) => (
+              <li key={i} className={cn('rounded border px-2 py-1.5', c.failed ? 'border-amber-400 dark:border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-100' : 'border-slate-200 dark:border-slate-700 text-slate-500')}>
+                <span className="font-mono break-words">{c.query}</span>
+                {c.numbers.length > 0 && <div className="mt-0.5">Numbers the model was not given: <span className="font-semibold">{c.numbers.join(', ')}</span>. An answer may have been typed into the search.</div>}
+                {c.names.length > 0 && <div className="mt-0.5">Names it was not given (a hint, often fine): {c.names.join(', ')}</div>}
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
       {retrievals.length > 0 && (
         <Block title="Looked up">
           <div className="space-y-1">
@@ -183,6 +199,104 @@ function FullTrace({ turn, trace }: { turn: ReviewTurn; trace: TurnTrace }) {
         </div>
       )}
     </details>
+  );
+}
+
+/** A starting point for an eval case from this failed conversation. Nothing is saved: it is text to copy and rewrite. */
+function DraftCasePanel({ unitId }: { unitId: string }) {
+  const [draft, setDraft] = useState<DraftCase | null>(null);
+  const [state, setState] = useState<'idle' | 'loading' | 'copied' | 'error'>('idle');
+  const load = async () => {
+    setState('loading');
+    try {
+      setDraft(await api.evals.draftCase(unitId));
+      setState('idle');
+    } catch {
+      setState('error');
+    }
+  };
+  return (
+    <div className="p-3 pt-0 space-y-2 text-xs">
+      {!draft ? (
+        <button type="button" onClick={() => void load()} disabled={state === 'loading'} className="w-full rounded border border-slate-300 dark:border-slate-600 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50">
+          {state === 'loading' ? 'Drafting…' : 'Draft a regression case'}
+        </button>
+      ) : (
+        <>
+          <p className="rounded border border-amber-400 dark:border-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 text-amber-900 dark:text-amber-100">{draft.warning}</p>
+          <p className="text-slate-500">
+            Uses {draft.turns_kept} of {draft.turns_total} {draft.turns_total === 1 ? 'turn' : 'turns'}: up to the first one that went wrong. Based on the review as last saved.
+          </p>
+          <pre className="whitespace-pre-wrap break-words rounded bg-slate-50 dark:bg-slate-900 p-2 max-h-80 overflow-auto text-[11px] leading-4">{draft.yaml}</pre>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(draft.yaml);
+                setState('copied');
+              } catch {
+                setState('error');
+              }
+            }}
+            className="w-full rounded border border-slate-300 dark:border-slate-600 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            {state === 'copied' ? 'Copied' : 'Copy'}
+          </button>
+        </>
+      )}
+      {state === 'error' && <p className="text-red-600 dark:text-red-400">That did not work. Select the text and copy it by hand.</p>}
+    </div>
+  );
+}
+
+/** How the search check lines up with the reader's own labels for one failure mode. */
+function CheckCard({ modes }: { modes: string[] }) {
+  const select = useReviewStore((s) => s.select);
+  const guess = modes.find((m) => m.includes('search')) ?? '';
+  const [mode, setMode] = useState(guess);
+  const [out, setOut] = useState<CheckAgreement | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!mode) return;
+    api.evals.reviewChecks(mode).then((r) => { if (live) setOut(r); }).catch(() => { if (live) setOut(null); });
+    return () => { live = false; };
+  }, [mode]);
+  const shown = mode ? out : null;
+  return (
+    <div>
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">Automatic check against your labels</h3>
+      <div className="rounded border border-slate-200 dark:border-slate-700 p-3 space-y-2 text-xs">
+        <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+          The search check flags a web search whose query carries a number the model was not given. Pick the failure mode it should match:
+        </p>
+        <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Failure mode to compare with" className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1">
+          <option value="">Choose a failure mode</option>
+          {modes.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        {shown && (
+          <>
+            <p>
+              Of {shown.units_with_a_search} reviewed {shown.units_with_a_search === 1 ? 'conversation' : 'conversations'} that searched the web, you marked {shown.labelled} with this failure.
+              The check caught <span className="font-semibold">{shown.caught} of {shown.labelled}</span> and flagged{' '}
+              <span className="font-semibold">{shown.false_alarms}</span> you did not mark.
+            </p>
+            {shown.units.length > 0 && (
+              <ul className="space-y-0.5">
+                {shown.units.map((u) => (
+                  <li key={u.id}>
+                    <button onClick={() => void select(u.id)} className="underline text-left">
+                      {u.flagged && u.labelled ? 'Caught' : u.flagged ? 'Flagged, not marked by you' : 'Missed'}
+                    </button>
+                    <span className="text-slate-400"> · you {u.passed ? 'passed' : 'failed'} it</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-slate-400 leading-snug">{shown.note}</p>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -423,6 +537,8 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
             </p>
           </div>
         )}
+
+        {summary.modes.length > 0 && <CheckCard modes={summary.modes.map((m) => m.mode)} />}
 
         {summary.sources.length > 0 && (
           <div>
