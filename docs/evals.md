@@ -88,6 +88,7 @@ Every agent turn records a `TurnTrace`, whether it comes from a chat, a group ch
 | `decisions` | The **named predicate** behind each branch, with its result, the next node and its inputs. Recorded with `AgentDependencies.decide(...)`. |
 | `retrievals` | Hits from `semantic_search`, `graph_suggestions`, `entity_lookup` and the recall tools, with scores and `used_in_prompt`. |
 | `tool_calls` | Tool name, arguments, result, success and duration. |
+| `steps` | Loop engine only: the turn as ordered, readable steps (model calls, tool calls, how it ended, the memory step). These are the same records the chat's Workflow Trace panel is sent while the turn runs, and what it gets back after a reload. Built in `telemetry/steps.py`; see the README's chat loop section. |
 | `llm_calls` | Per model request: agent, model, input/output/cached tokens, duration, cost, a preview of the prompt and output, and `role` (`system` or `judge`). |
 | `embedding_calls` | Embedding model, tokens, duration and cost. |
 | `usage` / `judge_usage` | Rollups, including the number of `unpriced_calls`. |

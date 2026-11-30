@@ -113,6 +113,16 @@ class TurnTraceRepository:
         result = await self._session.execute(stmt.order_by(TurnTraceModel.created_at))
         return list(result.scalars())
 
+    async def latest_for_conversation(self, conversation_id: str, user_id: str) -> TurnTraceModel | None:
+        """The newest chat turn of a conversation, only if `user_id` is the user whose turn it was."""
+        result = await self._session.execute(
+            select(TurnTraceModel)
+            .where(TurnTraceModel.conversation_id == conversation_id, TurnTraceModel.user_id == user_id,
+                   TurnTraceModel.source == "chat")
+            .order_by(TurnTraceModel.created_at.desc()).limit(1)
+        )
+        return result.scalars().first()
+
     async def recent(self, since_days: int = 7, limit: int = 200, user_id: str | None = None) -> list[TurnTraceModel]:
         stmt = select(TurnTraceModel).where(
             TurnTraceModel.created_at >= datetime.utcnow() - timedelta(days=since_days)

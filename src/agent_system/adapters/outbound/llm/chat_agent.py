@@ -35,13 +35,17 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
     ModelMessage,
     ModelRequest,
     ModelResponse,
     PartDeltaEvent,
     PartStartEvent,
+    RetryPromptPart,
     TextPart,
     TextPartDelta,
+    ToolCallPart,
     UserPromptPart,
 )
 from pydantic_ai.usage import UsageLimits
@@ -49,6 +53,7 @@ from pydantic_ai.usage import UsageLimits
 from agent_system.adapters.outbound.llm.failures import note_failure
 from agent_system.adapters.outbound.llm.maps import with_map_links
 from agent_system.adapters.outbound.llm.personas import persona_suffix
+from agent_system.adapters.outbound.telemetry import steps as loop_steps
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +130,19 @@ class ChatDeps:
     history_omitted: int = 0                         # earlier messages of this conversation not shown to the model
     streamed_chars: int = 0                          # reply text already sent to `emit` as it was written
     map_links: list[str] = field(default_factory=list)  # built by show_map; the turn puts them in the reply
+    # The turn as readable steps for the chat's trace panel (telemetry/steps.py). Reported only
+    # while the reply is being streamed to a UI; `run_chat_loop` switches it on.
+    report_steps: bool = False
+    open_steps: dict[str, dict[str, Any]] = field(default_factory=dict)  # running steps by id
+    model_steps: int = 0                             # model steps opened so far
+    llm_seen: int = 0                                # trace.llm_calls already counted into a model step
+    started: float = field(default_factory=time.perf_counter)
+
+    def now_ms(self) -> float:
+        """Milliseconds since the turn began (the trace's clock when there is one)."""
+        if self.trace is not None:
+            return self.trace.now_ms()
+        return round((time.perf_counter() - self.started) * 1000, 1)
 
 
 @dataclass
@@ -259,6 +277,73 @@ def _text(result: Any) -> tuple[bool, str]:
     return ok, (message if ok else f"Tool failed: {message or 'no detail'}")
 
 
+def _step_label(step: dict[str, Any]) -> str:
+    kind = step.get("kind")
+    if kind == "tool":
+        return f"Tool {step.get('status')}: {step.get('tool')}"
+    if kind == "model":
+        return f"Model step {step.get('n')}: {step.get('status')}"
+    if kind == "end":
+        return f"Loop ended: {step.get('stopped')}"
+    return str(step.get("text") or kind)
+
+
+async def report_step(deps: ChatDeps, step: dict[str, Any]) -> None:
+    """Report one step of the turn: kept on the trace and sent to the UI.
+
+    A step is reported when it starts ("running") and again, under the same id, when it ends.
+    The second report carries everything from the first, so either one stands alone.
+    """
+    if not deps.report_steps:
+        return
+    step = {**deps.open_steps.get(step["id"], {}), **step}
+    if step.get("status") == loop_steps.RUNNING:
+        deps.open_steps[step["id"]] = step
+    else:
+        deps.open_steps.pop(step["id"], None)
+    if deps.trace is not None:
+        deps.trace.add_step(step)
+    if deps.emit is not None:
+        await deps.emit("loop_step", "ChatLoop", _step_label(step), dict(step))
+
+
+async def _open_model_step(deps: ChatDeps) -> None:
+    """The model is about to be asked what to do next."""
+    deps.model_steps += 1
+    deps.llm_seen = len(deps.trace.llm_calls) if deps.trace is not None else 0
+    await report_step(deps, {"id": f"m{deps.model_steps}", "kind": "model", "status": loop_steps.RUNNING,
+                             "t_ms": deps.now_ms(), "n": deps.model_steps})
+
+
+async def _close_model_step(deps: ChatDeps, decision: str, tools: list[str] | None = None,
+                            status: str = loop_steps.OK) -> None:
+    """The model answered: it asked for tools ("tools") or wrote the reply ("reply")."""
+    opened = deps.open_steps.get(f"m{deps.model_steps}")
+    if opened is None:
+        return
+    done: dict[str, Any] = {"id": opened["id"], "status": status, "decision": decision, "tools": tools or [],
+                            "duration_ms": round(deps.now_ms() - opened["t_ms"], 1)}
+    calls = deps.trace.llm_calls[deps.llm_seen:] if deps.trace is not None else []
+    if calls:  # usually one; two when the model had to retry a malformed answer
+        costs = [c.cost_usd for c in calls if c.cost_usd is not None]
+        done.update(model=calls[-1].model, requests=len(calls),
+                    input_tokens=sum(c.input_tokens for c in calls),
+                    output_tokens=sum(c.output_tokens for c in calls),
+                    cost_usd=round(sum(costs), 6) if costs else None)
+    await report_step(deps, done)
+
+
+async def _close_open_steps(deps: ChatDeps, stopped: str) -> None:
+    """The loop was stopped: nothing may be left showing as running."""
+    for step in list(deps.open_steps.values()):
+        if step["kind"] == "model" and stopped == "step_limit":
+            # the limit is checked before the request is sent, so this model call never happened
+            await report_step(deps, {"id": step["id"], "status": loop_steps.SKIPPED})
+        else:
+            await report_step(deps, {"id": step["id"], "status": loop_steps.INTERRUPTED,
+                                     "duration_ms": round(deps.now_ms() - step["t_ms"], 1)})
+
+
 async def _record(ctx: RunContext[ChatDeps], tool: str, args: dict[str, Any], ok: bool, result: str,
                   started: float) -> str:
     duration_ms = round((time.perf_counter() - started) * 1000, 1)
@@ -271,6 +356,13 @@ async def _record(ctx: RunContext[ChatDeps], tool: str, args: dict[str, Any], ok
     if ctx.deps.emit is not None:
         await ctx.deps.emit("tool_result", "ChatLoop", f"Tool completed: {tool}",
                             {"tool_name": tool, "result_preview": result[:200]})
+    step_id = ctx.tool_call_id or f"t{len(ctx.deps.steps)}"
+    done: dict[str, Any] = {"id": step_id, "kind": "tool", "status": loop_steps.OK if ok else loop_steps.FAILED,
+                            "tool": tool, "args": loop_steps.clip_args(shown), "duration_ms": duration_ms,
+                            "summary": loop_steps.result_summary(result), "result_chars": len(result)}
+    if step_id not in ctx.deps.open_steps:
+        done["t_ms"] = max(round(ctx.deps.now_ms() - duration_ms, 1), 0.0)
+    await report_step(ctx.deps, done)
     return result
 
 
@@ -606,6 +698,59 @@ async def _stream_reply(ctx: RunContext[ChatDeps], events: Any) -> None:
             await ctx.deps.emit("response_chunk", "ChatLoop", text, {"accumulated_length": ctx.deps.streamed_chars})
 
 
+def _reply_text(event: Any) -> str | None:
+    if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+        return event.part.content
+    if isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+        return event.delta.content_delta
+    return None
+
+
+def _tool_args(part: Any) -> Any:
+    try:
+        return part.args_as_dict()
+    except Exception:  # noqa: BLE001 - arguments the model wrote badly are still worth showing
+        return {"raw": str(getattr(part, "args", ""))}
+
+
+async def _watch_loop(ctx: RunContext[ChatDeps], events: Any) -> None:
+    """Follow the run as it happens: stream the reply text and report each step.
+
+    PydanticAI calls this once per model response and once per round of tool calls. A round of
+    tool calls closes the model step that asked for it and, when the tools are done, opens the
+    next one. A tool's own result is reported by `_record`, which knows what the model was
+    shown; here only a call that never reached its tool (rejected arguments) is closed.
+    """
+    deps = ctx.deps
+    called_tools = False
+    async for event in events:
+        if isinstance(event, FunctionToolCallEvent):
+            if not called_tools:
+                called_tools = True
+                last = ctx.messages[-1] if ctx.messages else None
+                asked = [p.tool_name for p in getattr(last, "parts", []) if isinstance(p, ToolCallPart)]
+                await _close_model_step(deps, "tools", asked or [event.part.tool_name])
+            await report_step(deps, {"id": event.part.tool_call_id, "kind": "tool", "status": loop_steps.RUNNING,
+                                     "t_ms": deps.now_ms(), "tool": event.part.tool_name,
+                                     "args": loop_steps.clip_args(_tool_args(event.part))})
+        elif isinstance(event, FunctionToolResultEvent):
+            part = event.part
+            opened = deps.open_steps.get(getattr(part, "tool_call_id", "") or "")
+            if isinstance(part, RetryPromptPart) and opened is not None:
+                await report_step(deps, {
+                    "id": opened["id"], "status": loop_steps.FAILED,
+                    "duration_ms": round(deps.now_ms() - opened["t_ms"], 1),
+                    "summary": loop_steps.result_summary("Not run; the model was asked to try again. "
+                                                         + part.model_response())})
+        else:
+            text = _reply_text(event)
+            if text and deps.emit is not None:
+                deps.streamed_chars += len(text)
+                await deps.emit("response_chunk", "ChatLoop", text, {"accumulated_length": deps.streamed_chars})
+    if called_tools:
+        await _open_model_step(deps)
+
+
 async def run_chat_loop(
     user_input: str,
     *,
@@ -618,34 +763,48 @@ async def run_chat_loop(
 ) -> ChatLoopOutcome:
     """Run one chat turn to completion. Never raises for model/limit failures; see `stopped`.
 
-    When `deps.emit` is set, the reply is streamed through it as `response_chunk` events.
+    When `deps.emit` is set, the reply is streamed through it as `response_chunk` events and
+    the turn's steps are reported as `loop_step` events (see `report_step`).
     """
     started = time.perf_counter()
 
-    def partial(stopped: StopReason, message: str) -> ChatLoopOutcome:
-        return ChatLoopOutcome(response=message, stopped=stopped, steps=deps.steps,
-                               duration_ms=(time.perf_counter() - started) * 1000)
+    async def ended(outcome: ChatLoopOutcome) -> ChatLoopOutcome:
+        answered = outcome.stopped == "answered"
+        await _close_open_steps(deps, outcome.stopped)
+        await report_step(deps, {
+            "id": "end", "kind": "end", "status": loop_steps.OK if answered else loop_steps.FAILED,
+            "t_ms": deps.now_ms(), "stopped": outcome.stopped, "requests": outcome.requests,
+            "tool_calls": len(deps.steps), "duration_ms": round(outcome.duration_ms, 1),
+            "input_tokens": outcome.input_tokens, "output_tokens": outcome.output_tokens,
+        })
+        return outcome
+
+    async def partial(stopped: StopReason, message: str) -> ChatLoopOutcome:
+        return await ended(ChatLoopOutcome(response=message, stopped=stopped, steps=deps.steps,
+                                           duration_ms=(time.perf_counter() - started) * 1000))
 
     stream = deps.emit is not None and stream_reply
+    deps.report_steps = stream
+    await _open_model_step(deps)
 
     try:
         result = await asyncio.wait_for(
             chat_agent.run(
                 user_input, message_history=history or None, deps=deps, model=model,
                 usage_limits=UsageLimits(request_limit=max_requests),
-                event_stream_handler=_stream_reply if stream else None,
+                event_stream_handler=_watch_loop if stream else None,
             ),
             timeout=timeout_s,
         )
     except UsageLimitExceeded:
-        return partial("step_limit", f"I stopped after {max_requests} steps without finishing. "
+        return await partial("step_limit", f"I stopped after {max_requests} steps without finishing. "
                                      "Could you ask for one part of that at a time?")
     except TimeoutError:
-        return partial("timeout", f"That took longer than {int(timeout_s)} seconds, so I stopped. Please try again "
+        return await partial("timeout", f"That took longer than {int(timeout_s)} seconds, so I stopped. Please try again "
                                   "or ask a narrower question.")
     except Exception as exc:  # noqa: BLE001 - surface a clean failure, keep the detail in logs
         logger.exception("Chat loop failed")
-        return partial("error", note_failure(exc))
+        return await partial("error", note_failure(exc))
 
     usage = result.usage  # a method on older pydantic-ai, a property on newer
     if not hasattr(usage, "requests"):
@@ -654,8 +813,13 @@ async def run_chat_loop(
     response = with_map_links(written, deps.map_links)  # the map link is put there by code, not left to the model
     if stream and deps.streamed_chars and deps.emit is not None and response != written:
         await deps.emit("response_chunk", "ChatLoop", response[len(written):], {"accumulated_length": len(response)})
-    return ChatLoopOutcome(
+    await _close_model_step(deps, "reply")
+    if response != written:
+        await report_step(deps, {"id": "map_links", "kind": "note", "status": loop_steps.OK, "t_ms": deps.now_ms(),
+                                 "text": "Map link added to the reply by code, not by the model",
+                                 "detail": loop_steps.clip_args(deps.map_links)})
+    return await ended(ChatLoopOutcome(
         response=response, stopped="answered", steps=deps.steps, requests=usage.requests,
         input_tokens=usage.input_tokens or 0, output_tokens=usage.output_tokens or 0,
         duration_ms=(time.perf_counter() - started) * 1000, streamed=deps.streamed_chars > 0,
-    )
+    ))

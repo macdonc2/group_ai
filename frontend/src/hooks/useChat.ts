@@ -14,6 +14,23 @@ function adoptConversationPersona(persona: string | null | undefined) {
   }
 }
 
+/**
+ * After a reload or a switch of conversation, bring back the newest turn's steps for the trace
+ * panel. Only loop-engine turns have steps. Skipped if the user has moved on or sent a message
+ * by the time the answer arrives.
+ */
+function restoreLoopTrace(conversationId: string) {
+  api.getConversationTrace(conversationId)
+    .then((trace) => {
+      const state = useChatStore.getState();
+      if (state.conversationId !== conversationId || state.isStreaming || state.loopSteps.length > 0) return;
+      if (trace.engine === 'loop' && trace.steps.length > 0) {
+        state.setLoopTrace(trace.steps, { ...trace.summary, engine: trace.engine });
+      }
+    })
+    .catch(() => { /* no stored trace for this conversation: the panel stays empty */ });
+}
+
 export function useChat() {
   const {
     setConversationId,
@@ -52,8 +69,10 @@ export function useChat() {
     if (state.conversationId && state.messages.length === 0) {
       initialLoadDone.current = true;
       // Load the persisted conversation
-      api.getConversation(state.conversationId)
+      const persistedId = state.conversationId;
+      api.getConversation(persistedId)
         .then((conversation) => {
+          restoreLoopTrace(persistedId);
           adoptConversationPersona(conversation.persona);
           conversation.messages.forEach((msg: ConversationDetail['messages'][0]) => {
             const message: Message = {
@@ -158,6 +177,7 @@ export function useChat() {
     
     try {
       const conversation = await api.getConversation(id);
+      restoreLoopTrace(id);
       adoptConversationPersona(conversation.persona);
       
       // Convert and add messages

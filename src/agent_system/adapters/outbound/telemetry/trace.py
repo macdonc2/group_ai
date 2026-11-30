@@ -166,6 +166,7 @@ class TurnTrace:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     llm_calls: list[LLMCall] = field(default_factory=list)
     embedding_calls: list[dict[str, Any]] = field(default_factory=list)
+    steps: list[dict[str, Any]] = field(default_factory=list)  # the loop engine's readable steps (telemetry/steps.py)
     response: str | None = None
     error: str | None = None
     error_cause: str | None = None  # why the model provider refused, when it did (llm/failures.py)
@@ -198,8 +199,8 @@ class TurnTrace:
 
     # -- records ----------------------------------------------------------
     def add_event(self, event_type: str, node: str, message: str, data: dict | None) -> None:
-        if event_type == "response_chunk":
-            return  # streaming deltas carry no structure; the final response is kept
+        if event_type in ("response_chunk", "loop_step"):
+            return  # deltas carry no structure and the final response is kept; steps are kept in `steps`
         self.events.append({
             "t_ms": self.now_ms(), "seq": self.current_seq, "type": event_type,
             "node": node, "message": _clip(message, 500), "data": _clip(data or {}),
@@ -227,6 +228,12 @@ class TurnTrace:
             "arguments": _clip(arguments, 500), "result": _clip(result),
             "success": success, "duration_ms": round(duration_ms, 1),
         })
+
+    def add_step(self, step: dict[str, Any]) -> None:
+        """Record a loop step, or update the one with the same id (running, then finished)."""
+        from agent_system.adapters.outbound.telemetry.steps import upsert
+
+        upsert(self.steps, step)
 
     def add_llm_call(self, call: LLMCall) -> None:
         self.llm_calls.append(call)
@@ -283,6 +290,7 @@ class TurnTrace:
             "events": self.events,
             "retrievals": self.retrievals,
             "tool_calls": self.tool_calls,
+            "steps": self.steps,
             "llm_calls": [asdict(c) for c in self.llm_calls],
             "embedding_calls": self.embedding_calls,
             "usage": self.usage("system"),

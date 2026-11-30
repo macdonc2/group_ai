@@ -201,6 +201,20 @@ flowchart LR
 
 **Streaming and tracing.** The reply streams as it is written. Each tool call is recorded as a step with its arguments and a summary, and the turn appears in the trace as a `ChatLoop` node followed by `FinalizeKnowledge`, so the Evals tab can compare the two engines on the same suites.
 
+**The Workflow Trace panel for a loop turn.** The panel beside the chat was built for the state machine, where each node is a row. A loop turn is one long node, so the loop reports its own steps and the panel lists them in order while the turn runs:
+
+| Step | What it shows |
+|---|---|
+| Model step | That the model was asked what to do next, what it decided (which tools it asked for, or that it wrote the reply), how long it took, and the tokens and cost of that call. |
+| Tool call | The tool's name, its arguments, whether it succeeded, how long it took and the first 400 characters of what it returned. Arguments the model got wrong are shown as a failed call that was not run. |
+| Added by code | Something code put in the reply that the model did not write, such as the map link. |
+| How it ended | `answered`, `step_limit`, `timeout` or `error`, with the number of model and tool calls. A step that was cut off is marked as stopped; a model call the step limit prevented is marked as not run. |
+| Memory update | The post-reply memory step and how long it took. |
+
+The header gives the whole turn's duration and cost, memory step included. How it works: each step is a small dict built in one place (`telemetry/steps.py`, reported from `chat_agent.report_step`). It is sent to the browser as a `loop_step` stream event when the step starts and again, under the same id, when it ends; the same dicts are kept on the turn's trace (`steps`). After a reload the panel asks `GET /api/v1/conversations/{id}/trace` for the newest turn's steps, so the stored view is the live view, not a second reconstruction of it. Loop turns stored before this are rebuilt from their tool calls only.
+
+Steps contain tool arguments and pieces of tool results, which can hold private data and text from web pages. So the endpoint returns a turn only to the user whose turn it was (a superuser cannot read another user's; that is the same 404 as an unknown id), it returns the steps and totals and never the raw trace, values are size-capped on the server, and the panel renders them as text. Only the newest turn of a conversation can be reopened this way; traces are not linked to individual messages. Earlier turns are in the Evals tab's Review screen. The state machine's view of the panel is unchanged.
+
 **Trade-offs.**
 
 | | FSM | Loop |

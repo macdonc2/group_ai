@@ -42,6 +42,7 @@ export type TraceEventType =
   | 'node_complete' 
   | 'node_skipped'
   | 'tool_result' 
+  | 'loop_step'
   | 'response_chunk'
   | 'response' 
   | 'conversation_created'
@@ -64,6 +65,57 @@ export interface TraceNode {
   data?: Record<string, unknown>;
   startTime?: number;
   endTime?: number;
+}
+
+// The loop engine's turn as ordered steps (backend: telemetry/steps.py). Tool arguments and
+// result summaries can hold private data and untrusted web text: render them as text only.
+
+export type LoopStepStatus = 'running' | 'ok' | 'failed' | 'interrupted' | 'skipped';
+
+export interface LoopStep {
+  id: string;
+  kind: 'model' | 'tool' | 'note' | 'end' | 'memory';
+  status: LoopStepStatus;
+  t_ms?: number;
+  duration_ms?: number;
+  // model
+  n?: number;
+  decision?: 'tools' | 'reply';
+  tools?: string[];
+  model?: string;
+  requests?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_usd?: number | null;
+  // tool
+  tool?: string;
+  args?: Record<string, unknown>;
+  summary?: string;
+  result_chars?: number;
+  // note
+  text?: string;
+  detail?: unknown;
+  // end
+  stopped?: 'answered' | 'step_limit' | 'timeout' | 'error';
+  tool_calls?: number;
+}
+
+export interface TurnSummary {
+  engine?: 'loop' | 'fsm';
+  total_ms: number | null;
+  cost_usd: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  llm_calls: number;
+  error: string | null;
+}
+
+export interface LatestTurnTrace {
+  conversation_id: string;
+  created_at: string;
+  engine: 'loop' | 'fsm';
+  steps: LoopStep[];
+  summary: TurnSummary;
 }
 
 // API Response Types

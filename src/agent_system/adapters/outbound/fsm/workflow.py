@@ -280,7 +280,17 @@ async def _run_loop_engine(
             if answered:
                 trace.enter_node("FinalizeKnowledge")
                 set_current_node("FinalizeKnowledge")
-                end = await FinalizeKnowledge().run(GraphRunContext(state=state, deps=deps))
+                memory_started = trace.now_ms()
+                await _loop_step(deps, trace, {"id": "memory", "kind": "memory", "status": "running",
+                                               "t_ms": memory_started})
+                try:
+                    end = await FinalizeKnowledge().run(GraphRunContext(state=state, deps=deps))
+                except BaseException:  # also when the turn's own time limit cancels it
+                    trace.add_step({"id": "memory", "status": "interrupted",
+                                    "duration_ms": round(trace.now_ms() - memory_started, 1)})
+                    raise
+                await _loop_step(deps, trace, {"id": "memory", "kind": "memory", "status": "ok", "t_ms": memory_started,
+                                               "duration_ms": round(trace.now_ms() - memory_started, 1)})
                 output = end.data
             else:  # nothing worth remembering from a failed turn
                 state.error = outcome.stopped
@@ -296,6 +306,12 @@ async def _run_loop_engine(
 
     trace.finish(response=output.response, error=None if answered else outcome.stopped)
     return output
+
+
+async def _loop_step(deps: AgentDependencies, trace: TurnTrace, step: dict) -> None:
+    """Report a step of a loop turn that happens outside the loop itself (see telemetry/steps.py)."""
+    trace.add_step(step)
+    await deps.emit_event("loop_step", "ChatLoop", f"{step['kind']}: {step['status']}", step)
 
 
 def workflow_topology() -> dict:
