@@ -4,6 +4,7 @@ import type {
   AgentResponse, 
   ConversationListItem, 
   ConversationDetail,
+  LatestTurnTrace,
   Group,
   GroupDetail,
   GroupConversation,
@@ -119,6 +120,11 @@ export const api = {
 
   getConversation: async (id: string): Promise<ConversationDetail> => {
     return fetchApi<ConversationDetail>(`/conversations/${id}`);
+  },
+
+  /** Steps of the conversation's newest turn; rejects (404) when there is none of the caller's. */
+  getConversationTrace: async (id: string): Promise<LatestTurnTrace> => {
+    return fetchApi<LatestTurnTrace>(`/conversations/${id}/trace`);
   },
 
   createConversation: async (title?: string): Promise<ConversationListItem> => {

@@ -129,6 +129,27 @@ async def get_conversation(
     )
 
 
+@router.get("/{conversation_id}/trace")
+async def get_latest_turn_trace(
+    conversation_id: str,
+    current_user_id: CurrentUserId,
+    session: SessionDep,
+) -> dict:
+    """The newest turn of a conversation as readable steps, for the chat's trace panel after a reload.
+
+    Steps hold tool arguments and pieces of tool results, so a turn is only ever returned to
+    the user whose turn it was: the lookup is by the trace's own `user_id`, and anything else
+    (no trace yet, someone else's conversation, an unknown id) is the same 404.
+    """
+    from agent_system.adapters.outbound.persistence.trace_repository import TurnTraceRepository
+    from agent_system.adapters.outbound.telemetry.steps import turn_view
+
+    row = await TurnTraceRepository(session).latest_for_conversation(conversation_id, current_user_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No trace for this conversation")
+    return {"conversation_id": row.conversation_id, "created_at": row.created_at.isoformat(), **turn_view(row.trace or {})}
+
+
 @router.patch("/{conversation_id}", response_model=ConversationRead)
 async def update_conversation(
     conversation_id: str,

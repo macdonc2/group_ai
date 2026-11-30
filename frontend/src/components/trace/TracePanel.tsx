@@ -1,5 +1,6 @@
 import { useChatStore } from '../../stores/chatStore';
 import { TraceNode } from './TraceNode';
+import { LoopTrace, LoopTraceSummary } from './LoopTrace';
 import { Activity, ChevronRight, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -10,6 +11,10 @@ interface TracePanelProps {
 export function TracePanel({ embedded = false }: TracePanelProps) {
   const traceNodes = useChatStore((state) => state.traceNodes);
   const isStreaming = useChatStore((state) => state.isStreaming);
+  // A loop-engine turn reports its own steps; the state machine's nodes are shown otherwise
+  const loopSteps = useChatStore((state) => state.loopSteps);
+  const turnSummary = useChatStore((state) => state.turnSummary);
+  const isLoopTurn = loopSteps.length > 0;
   const isOpen = useChatStore((state) => state.isTracePanelOpen);
   const togglePanel = useChatStore((state) => state.toggleTracePanel);
   
@@ -67,7 +72,8 @@ export function TracePanel({ embedded = false }: TracePanelProps) {
       )}
       
       {/* Progress summary */}
-      {traceNodes.length > 0 && (
+      {isLoopTurn && <LoopTraceSummary steps={loopSteps} summary={turnSummary} isStreaming={isStreaming} />}
+      {!isLoopTurn && traceNodes.length > 0 && (
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500 dark:text-slate-400">
@@ -94,7 +100,9 @@ export function TracePanel({ embedded = false }: TracePanelProps) {
       
       {/* Trace nodes */}
       <div className="flex-1 overflow-y-auto p-4">
-        {traceNodes.length === 0 ? (
+        {isLoopTurn ? (
+          <LoopTrace steps={loopSteps} />
+        ) : traceNodes.length === 0 ? (
           <div className="text-center text-slate-500 dark:text-slate-400 text-sm py-8">
             <Activity className="w-8 h-8 mx-auto mb-2 opacity-50" />
             <p>No workflow trace yet</p>

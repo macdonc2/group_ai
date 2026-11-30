@@ -80,6 +80,20 @@ def setup_user_api_key(user: User, settings) -> str:
     return api_key
 
 
+def _turn_totals(trace) -> dict | None:
+    """Duration, tokens and cost of the finished turn, for the chat's trace panel. Never raises."""
+    if trace is None:
+        return None
+    try:
+        from agent_system.adapters.outbound.telemetry.steps import engine_of, turn_summary
+
+        data = trace.to_dict()
+        return {"engine": engine_of(data), **turn_summary(data)}
+    except Exception:  # noqa: BLE001 - totals are a nicety; the reply must still be sent
+        logger.debug("turn totals failed", exc_info=True)
+        return None
+
+
 @router.post("/chat", response_model=AgentResponse)
 async def chat_with_agent(
     data: AgentRequest,
@@ -446,6 +460,7 @@ async def chat_with_agent_stream(
                     "plan_created": result.plan_created,
                     "plan_updated": result.plan_updated,
                     "tools_used": result.tools_used,
+                    "turn": _turn_totals(deps.trace),
                 },
                 timestamp=time.time(),
             ))

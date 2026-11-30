@@ -153,7 +153,8 @@ class TestLoop:
         other: list[str] = []
 
         async def emit(event_type, node, message, data):
-            (chunks if event_type == "response_chunk" else other).append(message)
+            if event_type != "loop_step":  # the turn's steps have their own tests (test_loop_steps.py)
+                (chunks if event_type == "response_chunk" else other).append(message)
 
         out = await run_chat_loop("what is 2+2?", deps=fakes.deps(emit=emit), model=model)
         assert out.stopped == "answered"
