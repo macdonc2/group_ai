@@ -76,7 +76,10 @@ def test_no_more_maps_than_the_cap_per_reply():
 def test_the_chat_ui_draws_as_many_maps_as_the_reply_may_carry():
     from pathlib import Path
 
-    ui = (Path(__file__).parents[3] / "frontend/src/lib/maps.ts").read_text()
+    source = Path(__file__).parents[3] / "frontend/src/lib/maps.ts"
+    if not source.exists():
+        pytest.skip("the frontend source is not in the backend image")
+    ui = source.read_text()
     assert f"const MAX_MAPS = {MAX_MAPS_PER_REPLY};" in ui
 
 
