@@ -622,8 +622,8 @@ export const api = {
     graph: () => fetchApi<FsmTopology>('/evals/graph'),
     conversations: () => fetchApi<TracedConversation[]>('/evals/conversations'),
     conversationTraces: (id: string) => fetchApi<ConversationTrace[]>(`/evals/traces/conversation/${id}`),
-    reviewQueue: (q: { show: ReviewShow; order: ReviewOrder; source?: string; mode?: string }) => {
-      const params = new URLSearchParams({ show: q.show, order: q.order });
+    reviewQueue: (q: { show: ReviewShow; order: ReviewOrder; source?: string; mode?: string; sinceDays?: number }) => {
+      const params = new URLSearchParams({ show: q.show, order: q.order, since_days: String(q.sinceDays ?? 30) });
       if (q.source) params.set('source', q.source);
       if (q.mode) params.set('mode', q.mode);
       return fetchApi<ReviewQueue>(`/evals/review/queue?${params}`);

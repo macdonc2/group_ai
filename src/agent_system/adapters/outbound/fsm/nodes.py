@@ -1726,9 +1726,17 @@ class GenerateResponse(BaseNode[WorkflowState, AgentDependencies, WorkflowResult
                             entity_knowledge[entity_name] = " | ".join(parts)
                         ctx.deps.record_retrieval(
                             "entity_lookup", entity_name,
-                            ([{"type": "person", "name": person.get("name"), "content": person.get("relationship_type"),
+                            # Record what was put in the prompt, not a summary of it: the notes on a person
+                            # and a pet's details are where the facts are, and an eval that asks "was this
+                            # fact retrieved" reads this record (evals/scorers.py::recall_facts).
+                            ([{"type": "person", "name": person.get("name"),
+                               "content": " | ".join(str(x) for x in (person.get("relationship_type"),
+                                                                       person.get("context_notes")) if x),
                                "used_in_prompt": True}] if person else [])
-                            + ([{"type": "pet", "name": pet.get("name"), "content": pet.get("species"),
+                            + ([{"type": "pet", "name": pet.get("name"),
+                                 "content": " | ".join(str(x) for x in (
+                                     pet.get("species"), pet.get("breed"),
+                                     ", ".join(pet.get("personality") or [])) if x),
                                  "used_in_prompt": True}] if not person and pet else [])
                             + [{"type": r.get("source_type"), "role": r.get("role"), "content": r.get("content"),
                                 "used_in_prompt": i < 4} for i, r in enumerate(results or [])],

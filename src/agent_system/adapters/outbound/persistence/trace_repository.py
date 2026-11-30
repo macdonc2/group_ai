@@ -134,7 +134,8 @@ async def load_turn_stats(session: Any, window_minutes: int, now: datetime | Non
         .where(TurnTraceModel.created_at >= now - timedelta(minutes=window_minutes))
         .order_by(TurnTraceModel.created_at.desc()).limit(500)
     )).all()
-    turns = [TurnStat(total_ms=ms, input_tokens=tokens or 0, cost_usd=cost, error=(trace or {}).get("error"))
+    turns = [TurnStat(total_ms=ms, input_tokens=tokens or 0, cost_usd=cost, error=(trace or {}).get("error"),
+                      cause=(trace or {}).get("error_cause"))
              for ms, tokens, cost, trace in rows]
     spend_day = (await session.execute(
         select(func.coalesce(func.sum(TurnTraceModel.cost_usd), 0.0))

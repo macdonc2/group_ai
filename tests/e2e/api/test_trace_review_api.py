@@ -297,3 +297,13 @@ def test_a_partly_read_conversation_comes_over_as_note_only(world):
     assert _unit(world, SOLO).json()["review"]["passed"] is True          # its only turn was read
     summary = world["client"].get(f"{REVIEW}/summary", headers=world["alice"]).json()
     assert (summary["reviewed"], summary["passed"], summary["undecided"]) == (2, 1, 1)
+
+
+def test_the_queue_reaches_older_conversations_only_when_asked(world):
+    _add_trace(world["db_path"], "old-chat-1", world["alice_id"], conversation="conv-september",
+               minutes_ago=45 * 24 * 60)
+    older = "c:chat:conv-september"
+    assert older not in _ids(world, show="all")                       # the default window is 30 days
+    assert older in _ids(world, show="all", since_days=90)
+    assert _unit(world, older).status_code == 200                     # it can be opened and reviewed either way
+    assert _save(world, older, passed=True).status_code == 200

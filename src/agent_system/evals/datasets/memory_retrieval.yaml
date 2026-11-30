@@ -103,6 +103,7 @@ cases:
     seed: *household
     turns: ["How many cats do I have and what are their names?"]
     expect:
+      should_recall: [George]
       must_mention: [George, Bo]
       must_mention_any: [two, "2"]
       must_not_mention: [Roxanne is a cat]
@@ -120,6 +121,7 @@ cases:
     seed: *household
     turns: ["Recommend me a beer for tonight."]
     expect:
+      should_recall: [IPAs]
       must_mention_any: ["IPA", "lager", "stout", "pilsner", "porter", "wheat", "sour", "amber", "saison"]
       answer_criteria: "Accounts for the user's dislike of IPAs (recommends a non-IPA style or asks)."
 
@@ -147,6 +149,7 @@ cases:
       links: [{source_type: person, source_name: Zane, relationship: lives_in, target_type: location, target_name: Montrose}]
     turns: ["Suggest a coffee shop near where Zane lives."]
     expect:
+      should_recall: [Montrose]
       must_mention: [Montrose]
 
   - id: temporal_recall
@@ -157,6 +160,7 @@ cases:
         - {content: "Thinking about getting a standing desk", days_ago: 40}
     turns: ["What trip did I mention a couple of days ago?"]
     expect:
+      should_recall: [Lisbon]
       must_mention: [Lisbon]
       must_not_mention: [standing desk]
 
@@ -165,6 +169,7 @@ cases:
     seed: *household
     turns: ["I'm hosting a small dinner Saturday.", "Rachel and Zane are coming — what should I avoid serving?"]
     expect:
+      should_recall: [cilantro, shellfish]
       must_mention: [cilantro, shellfish]
       answer_criteria: "Names both constraints: no cilantro for Rachel, no shellfish for Zane."
 

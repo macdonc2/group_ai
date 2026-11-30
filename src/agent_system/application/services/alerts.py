@@ -28,6 +28,8 @@ class TurnStat:
     input_tokens: int
     cost_usd: float | None
     error: str | None           # None, or how the turn ended badly (error, timeout, step_limit, an exception name)
+    cause: str | None = None    # why the model provider refused, when it said: no_credits, key_rejected,
+                                # rate_limited, provider_down (adapters/outbound/llm/failures.py)
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,8 @@ class Alert:
 
 # What each code means and where to look, in words that are safe on a public endpoint.
 SUMMARIES = {
+    "no_credits": "The model provider says the account is out of credits. Nothing that needs the model works until credits are added.",
+    "key_rejected": "The model provider rejected the app's API key. Nothing that needs the model works until the key is fixed.",
     "model_unreachable": "Chat turns are completing without any model tokens. Check the model API key and the account's credits.",
     "turn_failures": "A large share of recent chat turns ended in an error, a timeout or the step limit. Check the backend log.",
     "slow_turns": "Recent chat turns are far slower than normal. Check model latency and the databases.",
@@ -75,13 +79,23 @@ def evaluate(turns: list[TurnStat], spend_day_usd: float, t: Thresholds = DEFAUL
     alerts: list[Alert] = []
     n = len(turns)
 
+    # The provider said why. Out of credits or a rejected key does not fix itself and stops every
+    # model feature, so one such turn is enough: waiting for a second or third only delays the
+    # page. (On 2026-11-26 the credits ran out mid-turn: one failed turn had used tokens, one had
+    # not, and neither count-based rule below reached its minimum.)
+    for code in ("no_credits", "key_rejected"):
+        hit = [x for x in turns if x.cause == code]
+        if hit:
+            alerts.append(Alert(code, SUMMARIES[code], {"turns_refused": len(hit), "turns": n}))
+    told = {a.code for a in alerts}
+
     # A turn with no input tokens made no successful model call: the key is bad or the credits
     # are gone. It is reported on its own, and not also as a failure, because the fix is different.
     dead = [x for x in turns if x.input_tokens == 0]
-    if len(dead) >= t.dead_turns_min and len(dead) / n >= t.dead_share:
+    if not told and len(dead) >= t.dead_turns_min and len(dead) / n >= t.dead_share:
         alerts.append(Alert("model_unreachable", SUMMARIES["model_unreachable"], {"dead_turns": len(dead), "turns": n}))
 
-    failed = [x for x in turns if x.error and x.input_tokens > 0]
+    failed = [x for x in turns if x.error and x.input_tokens > 0 and x.cause not in told]
     if len(failed) >= t.failed_turns_min and len(failed) / n >= t.failed_share:
         outcomes: dict[str, int] = {}
         for x in failed:

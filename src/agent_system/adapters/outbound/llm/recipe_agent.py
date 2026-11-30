@@ -38,7 +38,7 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
 from agent_system.adapters.outbound.llm import chat_agent as chat
-from agent_system.adapters.outbound.llm.failures import failure_message
+from agent_system.adapters.outbound.llm.failures import note_failure
 from agent_system.adapters.outbound.llm.personas import is_valid_persona, persona_suffix
 from agent_system.domain.recipes.models import (
     Category,
@@ -464,7 +464,7 @@ async def run_pitch_turn(
                                 "or an incomplete recipe), so nothing is shown. Please try again.")
     except Exception as exc:  # noqa: BLE001 - surface a clean failure, keep the detail in logs
         logger.exception("Recipe pitch failed")
-        return stopped("error", failure_message(exc))
+        return stopped("error", note_failure(exc))
 
     usage = result.usage
     if not hasattr(usage, "requests"):

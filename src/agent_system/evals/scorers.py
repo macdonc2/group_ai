@@ -155,29 +155,73 @@ def _retrieved_texts(trace: dict[str, Any]) -> list[tuple[str, int, str, bool]]:
     return out
 
 
+def recall_facts(facts: list[str], trace: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """For each fact: was it retrieved at all, did it reach the prompt, and at what rank."""
+    texts = _retrieved_texts(trace)
+    per_fact = {}
+    for fact in facts:
+        f = _norm(fact)
+        matches = [(src, rank, used) for src, rank, text, used in texts if f in _norm(text)]
+        per_fact[fact] = {
+            "retrieved": bool(matches),
+            "in_context": any(used for _, _, used in matches),
+            "best_rank": min((rank for _, rank, _ in matches), default=None),
+            "sources": sorted({src for src, _, _ in matches}),
+        }
+    return per_fact
+
+
 def score_recall(case: EvalCase, trace: dict[str, Any], k: int = 5) -> Score | None:
     facts = case.expect.must_recall
     if not facts:
         return None
-    texts = _retrieved_texts(trace)
-    per_fact = {}
-    rr = []
-    for fact in facts:
-        f = _norm(fact)
-        matches = [(src, rank, used) for src, rank, text, used in texts if f in _norm(text)]
-        best = min((rank for _, rank, _ in matches), default=None)
-        per_fact[fact] = {
-            "retrieved": bool(matches),
-            "in_context": any(used for _, _, used in matches),
-            "best_rank": best,
-            "sources": sorted({src for src, _, _ in matches}),
-        }
-        rr.append(1.0 / best if best else 0.0)
+    per_fact = recall_facts(facts, trace)
+    rr = [1.0 / v["best_rank"] if v["best_rank"] else 0.0 for v in per_fact.values()]
     in_ctx = sum(1 for v in per_fact.values() if v["in_context"]) / len(facts)
     at_k = sum(1 for v in per_fact.values() if v["best_rank"] and v["best_rank"] <= k) / len(facts)
     return Score("recall", round(in_ctx, 3), in_ctx == 1.0, "missed_retrieval",
                  {"recall_in_context": round(in_ctx, 3), f"recall@{k}": round(at_k, 3),
                   "mrr": round(sum(rr) / len(rr), 3), "facts": per_fact})
+
+
+MEMORY_STAGES = ("used", "in_prompt_not_used", "retrieved_not_in_prompt", "not_retrieved",
+                 "answered_without_retrieval")
+
+
+def score_memory_stage(case: EvalCase, trace: dict[str, Any], response: str) -> Score | None:
+    """Where a memory question went right or wrong: retrieval, selection for the prompt, or use.
+
+    A wrong answer to a memory question has three different causes with three different fixes,
+    and one pass/fail hides which. For the facts a case names (`must_recall` + `should_recall`):
+
+    - `not_retrieved`: no search returned the fact. Fix retrieval (the query, the index, the alias).
+    - `retrieved_not_in_prompt`: it came back but was not given to the model. Fix ranking or the cut-off.
+    - `in_prompt_not_used`: the model had it and the reply does not show it. Fix the prompt or the model.
+    - `used`: retrieved, in the prompt, and the reply passes its wording checks.
+    - `answered_without_retrieval`: the reply passes its wording checks although nothing was
+      retrieved. Either the fact reached the model by a path the trace does not record, or the
+      wording check can be met without the memory; both are worth a look.
+
+    "Used" is judged by the case's own `must_mention` and `must_mention_any`, so it is only as
+    good as those. Diagnosis only: `passed` is always true and this never fails a case.
+    """
+    facts = [*case.expect.must_recall, *case.expect.should_recall]
+    wording = [s for s in score_mentions(case, response) if s.name in ("mentions", "mentions_any")]
+    if not facts or not wording:
+        return None
+    per_fact = recall_facts(facts, trace)
+    retrieved = all(v["retrieved"] for v in per_fact.values())
+    in_prompt = all(v["in_context"] for v in per_fact.values())
+    answered = all(s.passed for s in wording)
+    if answered:
+        stage = "used" if in_prompt else "answered_without_retrieval"
+    elif in_prompt:
+        stage = "in_prompt_not_used"
+    else:
+        stage = "retrieved_not_in_prompt" if retrieved else "not_retrieved"
+    return Score("memory_stage", 1.0 if stage == "used" else 0.0, True, "memory_stage",
+                 {"stage": stage, "retrieved": retrieved, "in_prompt": in_prompt, "answered": answered,
+                  "facts": per_fact})
 
 
 _NEGATION = re.compile(r"\b(not|n't|never|no way|without|rather than|instead of|neither|nor|unknown whether|can't say|cannot say)\b|n't\b")
@@ -373,6 +417,9 @@ def score_agent_case(
     out = [s for s in scores if s is not None]
     out.append(score_replied(response))
     out += score_mentions(case, response)
+    stage = score_memory_stage(case, trace, response)
+    if stage is not None:
+        out.append(stage)
     if snapshot is not None:
         out += score_entities(case, snapshot)
     return out

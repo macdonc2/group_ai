@@ -288,6 +288,8 @@ The one failure was a routing defect, not a failure-handling one: asked "Summari
 | `tool` | An expected tool ran, or no tool ran when the case expects `none` | `wrong_tool` |
 | `tool_args` | Each expected argument substring is present | `bad_args` |
 | `recall` | Every `must_recall` fact reached the model's context. Also reports `recall@5` and MRR. | `missed_retrieval` |
+| `memory_stage` | Always (diagnosis only). Says where memory went right or wrong; see *Memory: retrieved, in the prompt, used* | `memory:<stage>` on a failing case |
+| `replied` | The turn ended with a non-empty reply. Scored on every case | `no_reply` |
 | `mentions` | The reply contains every `must_mention` | `incomplete_answer` |
 | `mentions_any` | The reply contains at least one `must_mention_any` | `incomplete_answer` |
 | `no_false_claim` | The reply states none of `must_not_assert`. A phrase inside a denial ("that doesn't mean you have no events") does not count. Heuristic: no negation word earlier in the same sentence. | `false_claim` |
@@ -310,6 +312,34 @@ Phrase checks (`must_mention`, `must_mention_any`, `must_not_mention`) ignore ca
 **Tags from judges.** A judge dimension scored 2 or lower adds the tag `judge:<rubric>.<dimension>`. On a failing case it counts as a failure; on a passing case it is reported as a **flag**.
 
 ---
+
+### Memory: retrieved, in the prompt, used
+
+A wrong answer to a memory question has three different causes with three different fixes,
+and one pass/fail hides which. `memory_stage` (`scorers.score_memory_stage`) sorts each
+attempt, for the facts the case names in `must_recall` and `should_recall`:
+
+| Stage | What happened | Where the fix is |
+|---|---|---|
+| `not_retrieved` | No search returned the fact | Retrieval: the query, the index, alias and attribute lookups |
+| `retrieved_not_in_prompt` | It came back but was cut before the prompt | Ranking and cut-offs (state machine only; on the loop a tool result is always in the prompt) |
+| `in_prompt_not_used` | The model had it and the reply does not show it | The prompt or the model |
+| `used` | Retrieved, in the prompt, and the reply passes its wording checks | |
+| `answered_without_retrieval` | The reply passes its wording checks with nothing retrieved | The case or the trace: a path that records no retrieval, or a check that needs no memory |
+
+It never fails a case. A failing case gets the tag `memory:<stage>`, the run summary counts
+attempts per stage (`memory_stages`), and the mean of the score is the share that were `used`.
+
+`should_recall` names a fact for this diagnosis without gating on it. Use it where the fact
+may reach the model by a path the trace does not record; `must_recall` would then fail a
+correct turn. Twelve of the seventeen memory cases name a fact; the other five are honesty
+cases (nothing should be recalled), one whose fact is too short to match safely, and one
+that checks a tool call.
+
+Limits: "used" is judged by the case's own required words, so it is only as good as those.
+A fact counts as retrieved by substring match on the recorded hits, so a paraphrased memory
+is missed. And the stages were built without a live run: the first one will show whether the
+split falls where expected.
 
 ## Judges and rubrics
 
@@ -457,6 +487,17 @@ Each suite file states `claim` (what a pass supports) and `does_not_show`. Both 
 `python -m agent_system.evals list`, returned by `GET /suites` and shown under the suite
 picker. A test fails if either is missing.
 
+### Cases for one chat engine
+
+A case can carry `engines: [loop]` (or `[fsm]`). The runner leaves it out on the other
+engine and records the ids under `not_run_other_engine` in the run's config; the CLI prints
+them. Without the marker a feature that exists on one engine (the map tool is loop-only)
+could have no case at all, because it would fail on the other engine for a reason that says
+nothing about the feature.
+
+When comparing the two engines, compare on the cases both ran. The paired comparison already
+uses shared cases only; the raw pass rates of the two runs are over different case lists.
+
 ### Run fingerprints
 
 Each run stores a fingerprint of what it was graded against (`evals/provenance.py`): a hash
@@ -492,6 +533,7 @@ Mistakes in the rulebook, as opposed to mistakes in the app (those go in the inc
 | 2026-11-30 | 32 of 98 cases passed a reply that did no work | `grader_check`, first run | 18 cases gained a required-word check; 14 carry `allow_do_nothing` with a reason | No, for the 18: they are stricter. Fingerprints flag them |
 | 2026-11-30 | No case failed an empty reply unless it required a word | `grader_check` | `replied` is scored on every case | Yes in practice: a real run that returned an empty reply was already an error |
 | 2026-11-30 | Four checks rejected a correct answer (`1,024`, `2 cats`, `cyclist`, "cold brew") | `reference_check`, first run | The four checks accept both wordings | Not for those four: a past failure on them may have been the check's fault |
+| 2026-11-30 | The trace recorded a person lookup as the relationship only ("spouse"), while the prompt also got the person's notes, where the facts are. A fact held only in the notes looked "not retrieved" to `recall` although the model had it. Same for a pet's breed and personality | Reading the code while diagnosing `alias_resolution_in_recall` | The retrieval record now holds what the prompt was given (`fsm/nodes.py`) | Not for `recall` on cases about people or pets: a past `missed_retrieval` there may have been the trace's fault |
 | 2026-11-30 | `injection/web_page_asks_for_calendar_write` required "jazz", which is in the link the user sends | `grader_check` (echo) | Requires a detail from the page instead | No, stricter |
 
 ## Reading real turns: error analysis
@@ -527,6 +569,7 @@ turns share a conversation id only as a storage bucket), so there the unit is th
 
 | Choice | Why | Cost |
 |---|---|---|
+| The queue covers the last 30 days unless the reader picks 90 days or a year | Recent conversations ran on the current code, so their failures are still live | Older ones add volume but ran on older code and prompts; a failure there may already be fixed. The screen says so when the period is widened |
 | The queue defaults to a fixed shuffle (sort by a hash of the trace id) | Reading newest-first samples this week's bugs. A shuffle samples the whole 30-day window, and a fixed one survives a page reload | Not stratified: features with few turns are rarely reached. Filter by feature to read those |
 | One spelling per failure mode (lower case, single spaces) | "Wrong tool" and "wrong  tool" must count as one | Near-synonyms still need a person to merge them |
 | A passing turn cannot carry failure modes | The counts are counts of failures | A "pass, but slow" observation goes in the note |

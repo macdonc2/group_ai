@@ -118,3 +118,40 @@ def test_reference_reply_exposes_a_check_that_is_too_strict() -> None:
     fixed = strict.model_copy(update={"expect": Expect(must_mention_any=["1024", "1,024"])})
     assert not reference_check.check_case(fixed, "t").too_strict
     assert reference_check.check_case(case(must_mention=["cat"]), "t").missing
+
+
+# -- cases that apply to one chat engine only -----------------------------------------------
+
+
+def test_a_case_marked_for_one_engine_is_left_out_on_the_other() -> None:
+    from agent_system.evals.schema import applies_to
+
+    both = EvalCase(id="a", turns=["hi"])
+    loop_only = EvalCase(id="b", turns=["where is it?"], engines=["loop"])
+    assert applies_to(both, "fsm")
+    assert applies_to(both, "loop")
+    assert applies_to(loop_only, "loop")
+    assert not applies_to(loop_only, "fsm")
+
+
+def test_the_map_cases_are_loop_only_and_use_a_tool_the_loop_has() -> None:
+    from agent_system.adapters.outbound.llm.chat_agent import TOOL_NAMES
+
+    cases = {c.id: c for c in load_suite("tool_selection").cases}
+    maps = [c for c in cases.values() if c.id.startswith("map_")]
+    assert len(maps) == 2
+    for c in maps:
+        assert c.engines == ["loop"]
+        assert c.expect.tool == "show_map"
+        assert "show_map" in TOOL_NAMES
+    assert cases["no_map_for_a_where_question_that_is_not_about_a_place"].expect.forbid_tools == ["show_map"]
+
+
+def test_the_map_reference_replies_carry_a_link_the_app_would_recognise() -> None:
+    from agent_system.adapters.outbound.llm.maps import map_links_in, map_query
+
+    for c in load_suite("tool_selection").cases:
+        if c.id.startswith("map_"):
+            links = map_links_in(c.reference_reply or "")
+            assert len(links) == 1, c.id
+            assert c.expect.tool_args["place"] in (map_query(links[0]) or "").lower()
