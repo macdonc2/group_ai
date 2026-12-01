@@ -19,7 +19,9 @@ page HTML ──► images_in_html ──► ImageShelf.offer ──► tool res
 4. **Resolve** (`ImageShelf.place`, called from `run_chat_loop`). Each known tag becomes `![alt](/api/v1/chat-images/<id>)` with a random 32-character id made in code. Removed: unknown tags, repeats, tags past the limit, and any markdown or HTML image the model wrote itself, whatever it points at. Only the placed images are saved (`chat_images` table); if saving fails the reply goes out with no images.
 5. **Draw** (`frontend/src/lib/chatImages.ts`, `ChatImage.tsx`). The UI draws only that exact shape. It fetches the bytes and the caption by id with the user's token; any other image in a reply is not drawn.
 
-The turn's trace gets a note listing what was placed and what was removed, and why.
+The turn's trace gets a note for each tool call listing the images that were offered, and one at the end listing what was placed, what was removed and why. An offer with no placement means the model chose not to use them.
+
+The tool result and the loop's instructions ask the model to show an image when one fits what it is describing. The first version only permitted it ("none is a fine choice") and the model then used none.
 
 ## Decisions and their trade-offs
 
