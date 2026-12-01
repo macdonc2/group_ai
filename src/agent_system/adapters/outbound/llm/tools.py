@@ -137,6 +137,8 @@ async def _attach_page_text(results: list[dict]) -> None:
         r["page_status"] = page.status if not page.detail else f"{page.status}: {page.detail}"
         if page.text:
             r["page_text"] = page.text
+        if page.images:  # what the page offers; nothing is downloaded here (llm/images.py decides)
+            r["images"] = [image.as_dict() for image in page.images]
 
 
 async def read_webpage(url: str) -> ToolResult:
@@ -146,7 +148,8 @@ async def read_webpage(url: str) -> ToolResult:
     page = await read_page(url.strip(), max_chars=12000)
     if page.text:
         how = "rendered with a headless browser" if page.status == "rendered" else "fetched"
-        return ToolResult(success=True, data={"url": page.url, "text": page.text, "status": page.status},
+        return ToolResult(success=True, data={"url": page.url, "text": page.text, "status": page.status,
+                                              "images": [image.as_dict() for image in page.images]},
                           message=f"Page {how}: {page.url}\n\n{page.text}")
     reasons = {
         "blocked": "the site blocks automated readers",

@@ -260,3 +260,10 @@ async def delete_conversation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found",
         )
+
+    # Images its replies showed go with it (they are not tied by a foreign key).
+    from agent_system.adapters.outbound.persistence.chat_image_models import (
+        delete_conversation_images,
+    )
+
+    await delete_conversation_images(session, conversation_id)

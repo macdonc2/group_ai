@@ -1,5 +1,9 @@
 """Persistence adapter - SQLAlchemy implementations."""
 
+from agent_system.adapters.outbound.persistence.chat_image_models import (
+    ChatImageModel,
+    SQLAlchemyChatImageStore,
+)
 from agent_system.adapters.outbound.persistence.database import Base, Database
 from agent_system.adapters.outbound.persistence.eval_models import (
     ConversationReviewModel,
@@ -96,6 +100,7 @@ __all__ = [
     "RecipeModel",
     "RecipeImageModel",
     "IngredientImageModel",
+    "ChatImageModel",
     # Mappers
     "UserMapper",
     "ConversationMapper",
@@ -117,4 +122,5 @@ __all__ = [
     "SQLAlchemyResearchRepository",
     "SQLAlchemyJournalRepository",
     "SQLAlchemyRecipeRepository",
+    "SQLAlchemyChatImageStore",
 ]

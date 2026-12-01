@@ -225,6 +225,7 @@ async def _run_loop_engine(
         tool_implementations,
     )
     from agent_system.adapters.outbound.llm.context import bundle_for
+    from agent_system.adapters.outbound.llm.images import ImageShelf
     from agent_system.composition_root.config import get_settings
 
     settings = get_settings()
@@ -258,6 +259,9 @@ async def _run_loop_engine(
                     impl=tool_implementations(deps.tool_overrides),
                     interceptor=deps.tool_interceptor,
                     openai_api_key=deps.openai_api_key or None,
+                    images=ImageShelf(deps.chat_image_store, user_id=str(state.user.id),
+                                      conversation_id=str(state.conversation.id))
+                    if deps.chat_image_store is not None else None,
                 ),
                 model=deps.chat_loop_model or _get_model(deps.default_model, deps.openai_api_key),
                 history=history,

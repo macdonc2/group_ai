@@ -40,8 +40,12 @@ export function MessageList() {
       className="flex-1 overflow-y-auto"
     >
       <div className={`${width} mx-auto py-4`}>
-        {messages.map((message) => (
-          <MessageBubble key={message.id} message={message} />
+        {messages.map((message, index) => (
+          <MessageBubble
+            key={message.id}
+            message={message}
+            streaming={isStreaming && index === messages.length - 1}
+          />
         ))}
         
         {/* Streaming indicator */}

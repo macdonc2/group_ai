@@ -22,6 +22,7 @@ from agent_system.adapters.inbound.api.routes import (
     agent_router,
     auth_router,
     calendar_router,
+    chat_images_router,
     conversations_router,
     evals_router,
     groups_router,
@@ -182,6 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(agent_router, prefix="/api/v1")
     app.include_router(calendar_router, prefix="/api/v1")
+    app.include_router(chat_images_router, prefix="/api/v1")
     app.include_router(conversations_router, prefix="/api/v1")
     app.include_router(evals_router, prefix="/api/v1")
     app.include_router(groups_router, prefix="/api/v1")

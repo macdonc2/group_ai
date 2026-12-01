@@ -80,6 +80,15 @@ def setup_user_api_key(user: User, settings) -> str:
     return api_key
 
 
+def _chat_image_store(container, settings):
+    """Where chat replies keep the images they show, or None when CHAT_IMAGES is off."""
+    if not settings.chat_images:
+        return None
+    from agent_system.adapters.outbound.persistence import SQLAlchemyChatImageStore
+
+    return SQLAlchemyChatImageStore(container.database.session)
+
+
 def _turn_totals(trace) -> dict | None:
     """Duration, tokens and cost of the finished turn, for the chat's trace panel. Never raises."""
     if trace is None:
@@ -193,6 +202,7 @@ async def chat_with_agent(
         knowledge_graph_port=container.knowledge_graph_adapter,
         google_calendar=container.google_calendar_adapter,
         session_factory=container.database.session,
+        chat_image_store=_chat_image_store(container, settings),
         embedding_port=embedding_port,
         openai_api_key=api_key,
         default_model=settings.default_model,
@@ -415,6 +425,7 @@ async def chat_with_agent_stream(
                 knowledge_graph_port=container.knowledge_graph_adapter,
                 google_calendar=container.google_calendar_adapter,
                 session_factory=container.database.session,
+                chat_image_store=_chat_image_store(container, settings),
                 embedding_port=embedding_port,
                 openai_api_key=api_key,
                 default_model=settings.default_model,

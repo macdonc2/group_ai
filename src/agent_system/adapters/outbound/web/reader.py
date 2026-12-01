@@ -24,7 +24,7 @@ import contextlib
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
@@ -32,6 +32,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 from agent_system.adapters.outbound.research.sources import html_to_text
+from agent_system.adapters.outbound.web.page_images import images_in_html
 from agent_system.adapters.outbound.web.url_guard import BlockedURL, guarded_client, public_addresses
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,9 @@ class PageResult:
     text: str
     status: str  # ok | rendered | blocked | disallowed | unavailable | empty | error | skipped
     detail: str = ""
+    # Images the page offers with its own captions (web/page_images.py). Only from a plain
+    # fetch: a page that had to be rendered in the headless browser reports none.
+    images: list[Any] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +201,8 @@ async def read_page(url: str, max_chars: int = 6000, allow_render: bool = True) 
                         return rendered
                 except Exception as exc:  # noqa: BLE001
                     logger.info("render failed for %s: %s", url, exc)
-            return PageResult(url, text[:max_chars], "ok" if text else "empty")
+            images = images_in_html(r.text, str(r.url)) if text else []
+            return PageResult(url, text[:max_chars], "ok" if text else "empty", images=images)
     except BlockedURL as exc:
         logger.warning("Fetch refused: %s", exc, extra={"event": "ssrf_blocked"})
         return PageResult(url, "", "disallowed", "not a public web address")

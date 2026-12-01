@@ -1,6 +1,7 @@
 import type { GraphData } from '../components/knowledge/graphModel';
 import type { GraphAskResponse } from '../components/knowledge/GraphAskPanel';
 import type { 
+  ChatImageDetails,
   AgentResponse, 
   ConversationListItem, 
   ConversationDetail,
@@ -527,6 +528,8 @@ export const api = {
 
   ingredientPhotoCredits: async (keys: string[]): Promise<PhotoCredit[]> =>
     fetchApi<PhotoCredit[]>(`/recipes/ingredient-photos/credits?keys=${encodeURIComponent(keys.join(','))}`),
+
+  chatImageDetails: (id: string): Promise<ChatImageDetails> => fetchApi<ChatImageDetails>(`/chat-images/${id}`),
 
   // Pictures come from our own API with the Authorization header and are shown as blob: addresses,
   // so the token is never in a URL and the page never loads an image from another site.

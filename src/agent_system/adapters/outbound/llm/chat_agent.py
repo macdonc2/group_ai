@@ -51,6 +51,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import UsageLimits
 
 from agent_system.adapters.outbound.llm.failures import note_failure
+from agent_system.adapters.outbound.llm.images import ImageShelf, images_as_text, place_reply_images
 from agent_system.adapters.outbound.llm.maps import MAX_MAPS_PER_REPLY, with_map_links
 from agent_system.adapters.outbound.llm.personas import persona_suffix
 from agent_system.adapters.outbound.telemetry import steps as loop_steps
@@ -130,6 +131,7 @@ class ChatDeps:
     history_omitted: int = 0                         # earlier messages of this conversation not shown to the model
     streamed_chars: int = 0                          # reply text already sent to `emit` as it was written
     map_links: list[str] = field(default_factory=list)  # built by show_map; the turn puts them in the reply
+    images: ImageShelf | None = None                 # images this turn may show (llm/images.py); None shows none
     # The turn as readable steps for the chat's trace panel (telemetry/steps.py). Reported only
     # while the reply is being streamed to a UI; `run_chat_loop` switches it on.
     report_steps: bool = False
@@ -186,6 +188,11 @@ place's full name and its city. The chat draws the map under your reply and adds
 write a map link yourself. Say briefly in words where it is; give a street address only if a tool \
 result or the person gave it. For a place from their memory or an event listing, look it up first and \
 pass show_map the name and address you found.
+- web_search and read_webpage may end with a list of images the chat can show, each with a tag. Use \
+one only where it shows what you are writing about, by putting its tag alone on a line after that \
+paragraph. Never write an image link, a markdown image or a caption yourself: the chat adds the \
+caption and source from the page. "[image shown: ...]" in an earlier reply is a picture that reply \
+had; it cannot be shown again unless a tool lists it in this turn.
 - Earlier replies of yours may end with a bracketed note such as "[Built from: get_houston_events]". \
 It records which tools that reply's facts came from. Use it to judge where a detail came from; never \
 write such a note yourself.
@@ -380,6 +387,18 @@ async def _call(ctx: RunContext[ChatDeps], name: str, **kwargs: Any) -> Any:
         return _Failed()
 
 
+async def _offer_images(ctx: RunContext[ChatDeps], pages: list[dict[str, Any]]) -> str:
+    """Lines for a web tool's result that say which images from `pages` the reply may place.
+    Empty when the turn shows no images, so the model is never told about a picture it cannot use."""
+    if ctx.deps.images is None:
+        return ""
+    try:
+        return await ctx.deps.images.offer(pages)
+    except Exception:  # noqa: BLE001 - images are an extra; the page text is still the answer
+        logger.exception("Offering images failed")
+        return ""
+
+
 def _kg(ctx: RunContext[ChatDeps]) -> dict[str, Any]:
     return {"user_id": ctx.deps.user_id, "knowledge_graph_port": ctx.deps.knowledge_graph_port}
 
@@ -409,7 +428,12 @@ async def web_search(ctx: RunContext[ChatDeps], query: str) -> str:
     if ok and isinstance(result.data, list):
         # results become validated passages; only the bundle writes them into the prompt
         bundle = _bundle(ctx)
-        shown = bundle.render_web_results(bundle.add_web_results(result.data), empty=text or "No results found.")
+        passages = bundle.add_web_results(result.data)
+        shown = bundle.render_web_results(passages, empty=text or "No results found.")
+        by_url = {str(item.get("url") or "").strip(): item for item in result.data if isinstance(item, dict)}
+        shown += await _offer_images(ctx, [  # only pages the model was just shown
+            {"url": p.source_ref, "title": p.title, "ref": p.id, "images": by_url.get(p.source_ref, {}).get("images")}
+            for p in passages])
     else:
         shown = _untrusted("web", _clip(text, hint="use read_webpage on one result for more"))
     return await _record(ctx, "web_search", {"query": query}, ok, shown, started)
@@ -430,8 +454,11 @@ async def read_webpage(ctx: RunContext[ChatDeps], url: str) -> str:
     data = getattr(result, "data", None)
     if ok and isinstance(data, dict):
         bundle = _bundle(ctx)
-        shown = bundle.render_web_page(bundle.add_web_page(data.get("url") or url, data.get("text"), data.get("status")),
-                                       failure=text)
+        passage = bundle.add_web_page(data.get("url") or url, data.get("text"), data.get("status"))
+        shown = bundle.render_web_page(passage, failure=text)
+        if passage is not None:
+            shown += await _offer_images(ctx, [{"url": passage.source_ref, "title": "", "ref": passage.id,
+                                                "images": data.get("images")}])
     else:
         shown = _untrusted("web", _clip(text, MAX_PAGE_CHARS, "the page is longer than shown"))
     return await _record(ctx, "read_webpage", {"url": url}, ok, shown, started)
@@ -678,7 +705,7 @@ def build_history_and_omitted(messages: list[Any], current_input: str, token_bud
             ))
             if tools:
                 text += f"\n[Built from: {', '.join(tools)}]"
-            history.append(ModelResponse(parts=[TextPart(content=text)]))
+            history.append(ModelResponse(parts=[TextPart(content=images_as_text(text))]))
     omitted = selection.omitted
     while history and isinstance(history[0], ModelResponse):  # a history must open with a user turn
         history.pop(0)
@@ -815,11 +842,22 @@ async def run_chat_loop(
     usage = result.usage  # a method on older pydantic-ai, a property on newer
     if not hasattr(usage, "requests"):
         usage = usage()
-    written = str(result.output).strip()
+    # Image tags become images of a fixed shape, and anything else that looks like an image is
+    # removed, in code. The streamed text still shows the tags; the final `response` event
+    # carries this text and replaces it.
+    placement = await place_reply_images(str(result.output).strip(), deps.images)
+    written = placement.text
     response = with_map_links(written, deps.map_links)  # the map link is put there by code, not left to the model
     if stream and deps.streamed_chars and deps.emit is not None and response != written:
         await deps.emit("response_chunk", "ChatLoop", response[len(written):], {"accumulated_length": len(response)})
     await _close_model_step(deps, "reply")
+    if placement.placed or placement.removed:
+        await report_step(deps, {
+            "id": "images", "kind": "note", "status": loop_steps.OK, "t_ms": deps.now_ms(),
+            "text": f"{len(placement.placed)} image(s) placed in the reply by code, from tags the model wrote",
+            "detail": loop_steps.clip_args({
+                "placed": [f"{p.offered.tag}: {p.offered.kind} from {p.offered.page_url}" for p in placement.placed],
+                "removed": placement.removed})})
     if response != written:
         await report_step(deps, {"id": "map_links", "kind": "note", "status": loop_steps.OK, "t_ms": deps.now_ms(),
                                  "text": "Map link added to the reply by code, not by the model",

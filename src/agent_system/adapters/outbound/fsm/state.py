@@ -79,6 +79,10 @@ class AgentDependencies:
 
     # Optional wrestler persona key (see llm/personas.py); changes voice only
     persona: str | None = None
+
+    # Where images a loop-engine reply places are kept (llm/images.py). None means the turn
+    # shows no images: evals, tests, group chats and the FSM engine.
+    chat_image_store: Any = None
     
     # Event streaming callback (optional)
     event_callback: EventCallback | None = None
