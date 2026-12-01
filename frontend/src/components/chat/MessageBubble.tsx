@@ -6,13 +6,19 @@ import { getWrestler } from '../../lib/wrestlers';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MapEmbeds } from './MapEmbeds';
+import { ChatImage } from './ChatImage';
+import { chatImageId, drawableImageIds, hideImageTags } from '../../lib/chatImages';
 
 interface MessageBubbleProps {
   message: Message;
+  /** True while this reply is still being written. */
+  streaming?: boolean;
 }
 
-export function MessageBubble({ message }: MessageBubbleProps) {
+export function MessageBubble({ message, streaming = false }: MessageBubbleProps) {
   const isUser = message.role === 'user';
+  const content = isUser ? message.content : hideImageTags(message.content, streaming);
+  const imageIds = isUser ? new Set<string>() : drawableImageIds(content);
   const wrestler = getWrestler(useThemeStore((s) => s.wrestler));
   
   return (
@@ -71,12 +77,21 @@ export function MessageBubble({ message }: MessageBubbleProps) {
                   {children}
                 </td>
               ),
-              p: ({ children }) => (
-                <p className="mb-2 last:mb-0">{children}</p>
-              ),
+              // A paragraph that holds an image becomes a block: a figure may not sit inside <p>.
+              p: ({ children, node }) =>
+                node?.children.some((child) => child.type === 'element' && child.tagName === 'img') ? (
+                  <div className="mb-2 last:mb-0">{children}</div>
+                ) : (
+                  <p className="mb-2 last:mb-0">{children}</p>
+                ),
+              // Only images the backend placed are drawn (lib/chatImages.ts); any other is left out.
+              img: ({ src, alt }) => {
+                const id = chatImageId(typeof src === 'string' ? src : undefined);
+                return id && imageIds.has(id) ? <ChatImage id={id} alt={alt ?? ''} /> : null;
+              },
             }}
           >
-            {message.content}
+            {content}
           </ReactMarkdown>
         </div>
 

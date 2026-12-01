@@ -15,6 +15,19 @@ export interface Message {
   toolCalls?: ToolCall[];
 }
 
+/** What the backend saved about an image a reply shows (GET /chat-images/{id}). */
+export interface ChatImageDetails {
+  id: string;
+  kind: 'figure' | 'photo';
+  /** The source page's own caption or alt text; empty when the page gave none. */
+  caption: string;
+  alt: string;
+  page_url: string;
+  page_title: string;
+  width: number;
+  height: number;
+}
+
 export interface ToolCall {
   name: string;
   arguments: Record<string, unknown>;

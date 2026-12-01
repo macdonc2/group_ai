@@ -136,6 +136,7 @@ class Settings(BaseSettings):
     # Web reading for the chat agent
     web_read_pages: int = Field(default=3, description="How many top web_search results to open and read")
     web_js_render: bool = Field(default=True, description="Render JavaScript pages in headless Chromium when Playwright is installed")
+    chat_images: bool = Field(default=True, description="Let loop-engine chat replies show images from the web pages they read")
 
     # Cost accounting: JSON map of model name -> USD per 1M tokens, e.g.
     # {"gpt-6-astra": {"input": 10, "cached_input": 1, "output": 50}}.
