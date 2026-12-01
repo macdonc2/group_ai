@@ -131,6 +131,13 @@ async def test_downloads_are_limited_per_call_and_per_turn_and_shared_between_pa
     assert len(set(s.fetched)) == len(s.fetched), "the same image is not downloaded twice in a turn"
 
 
+async def test_the_same_picture_in_two_sizes_is_offered_once():
+    s = shelf()
+    await s.offer([page(candidate(1, caption="The device on a desk"), candidate(2, caption="The device on a desk"),
+                        candidate(3, caption="The device, back cover off"))])
+    assert [i.image_url[-5:] for i in s.offered.values()] == ["1.jpg", "3.jpg"]
+
+
 async def test_a_papers_figures_come_from_its_pdf_with_the_papers_caption():
     async def papers(url, title=""):
         return [PaperFigure(COPY, "Figure 1: Loss curves for the three runs.", url, title)]
@@ -337,6 +344,9 @@ async def test_the_streamed_reply_ends_with_the_placed_text_and_a_trace_note():
                               model=model)
     assert len(placed_image_ids(out.response)) == 1
     assert "[[" not in out.response
+    offered = next(d for k, _, d in events if k == "loop_step" and d and str(d.get("id")).startswith("images_offered"))
+    assert offered["text"] == "2 image(s) offered to the model"
+    assert offered["detail"][0] == "img1: photo from https://news.example.org/story"
     note = next(d for k, _, d in events if k == "loop_step" and d and d.get("id") == "images")
     assert note["detail"]["placed"] == ["img1: photo from https://news.example.org/story"]
     assert any("img7" in r for r in note["detail"]["removed"])

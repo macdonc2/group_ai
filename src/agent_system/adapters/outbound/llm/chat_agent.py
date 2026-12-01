@@ -188,11 +188,12 @@ place's full name and its city. The chat draws the map under your reply and adds
 write a map link yourself. Say briefly in words where it is; give a street address only if a tool \
 result or the person gave it. For a place from their memory or an event listing, look it up first and \
 pass show_map the name and address you found.
-- web_search and read_webpage may end with a list of images the chat can show, each with a tag. Use \
-one only where it shows what you are writing about, by putting its tag alone on a line after that \
-paragraph. Never write an image link, a markdown image or a caption yourself: the chat adds the \
-caption and source from the page. "[image shown: ...]" in an earlier reply is a picture that reply \
-had; it cannot be shown again unless a tool lists it in this turn.
+- web_search and read_webpage may end with a list of images the chat can show, each with a tag. \
+When one shows what you are writing about, use it: put its tag alone on a line after that paragraph. \
+A reply about something that can be seen (a product, a place, a person's work, a chart) should carry \
+the one or two images that fit best. Never write an image link, a markdown image or a caption yourself: \
+the chat adds the caption and source from the page. "[image shown: ...]" in an earlier reply is a picture \
+that reply had; it cannot be shown again unless a tool lists it in this turn.
 - Earlier replies of yours may end with a bracketed note such as "[Built from: get_houston_events]". \
 It records which tools that reply's facts came from. Use it to judge where a detail came from; never \
 write such a note yourself.
@@ -393,7 +394,18 @@ async def _offer_images(ctx: RunContext[ChatDeps], pages: list[dict[str, Any]]) 
     if ctx.deps.images is None:
         return ""
     try:
-        return await ctx.deps.images.offer(pages)
+        before = len(ctx.deps.images.offered)
+        listing = await ctx.deps.images.offer(pages)
+        # A tool result is cut short on the trace, and this list is at its end: record it apart.
+        offered = list(ctx.deps.images.offered.values())[before:]
+        note = {"id": f"images_offered_{len(ctx.deps.steps) + 1}", "kind": "note", "status": loop_steps.OK,
+                "t_ms": ctx.deps.now_ms(), "text": f"{len(offered)} image(s) offered to the model",
+                "detail": loop_steps.clip_args([f"{i.tag}: {i.kind} from {i.page_url}" for i in offered])}
+        if ctx.deps.report_steps:
+            await report_step(ctx.deps, note)
+        elif ctx.deps.trace is not None:
+            ctx.deps.trace.add_step(note)
+        return listing
     except Exception:  # noqa: BLE001 - images are an extra; the page text is still the answer
         logger.exception("Offering images failed")
         return ""

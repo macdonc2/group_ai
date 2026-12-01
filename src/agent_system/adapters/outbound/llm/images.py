@@ -141,6 +141,7 @@ class ImageShelf:
         self._papers = papers
         self.offered: dict[str, OfferedImage] = {}
         self._tried: set[str] = set()          # image and paper addresses already attempted
+        self._captions: set[tuple[str, str]] = set()   # (page, caption) already picked
 
     # -- offering ---------------------------------------------------------
 
@@ -197,6 +198,10 @@ class ImageShelf:
                     continue
                 if candidate.kind == "figure" and not candidate.caption:
                     continue                    # the caption rule, checked again where images are offered
+                same = (candidate.page_url, candidate.caption.casefold())
+                if candidate.caption and same in self._captions:
+                    continue                    # the same picture in another size (desktop and mobile variants)
+                self._captions.add(same)
                 picked.append((candidate, str(page.get("ref") or "")))
 
         if picked:
@@ -231,10 +236,11 @@ class ImageShelf:
             f'<untrusted source="web">\n{listing}\n</untrusted>\n'
             "To show one, write its tag alone on its own line, straight after the paragraph it illustrates, "
             f"like this: [[image:{new[0][0].tag}]]\n"
-            f"Show an image only when it really shows what that paragraph is about; at most {MAX_IMAGES_PER_REPLY} "
-            "in one reply, and none is a fine choice. The chat puts the caption and the source under the image, "
-            "so do not write a caption, a markdown image or an image link yourself. Tags not listed in this "
-            "turn are removed from the reply."
+            "When your reply describes something one of these images shows (the thing itself, a place, a chart "
+            "or diagram of the point you are making), show it: put in the one or two that fit best, at most "
+            f"{MAX_IMAGES_PER_REPLY}. Leave out only images that do not show what you are writing about. The chat "
+            "puts the caption and the source under the image, so do not write a caption, a markdown image or an "
+            "image link yourself. Tags not listed in this turn are removed from the reply."
         )
 
     # -- placing ----------------------------------------------------------
