@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from typing import Any
 from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -272,42 +273,22 @@ async def chat_with_agent(
         )
 
 
-@router.get("/chat/stream")
-async def chat_with_agent_stream(
-    message: str = Query(..., description="User message"),
-    conversation_id: str | None = Query(None, description="Conversation ID"),
-    token: str | None = Query(None, description="Auth token for SSE (EventSource can't send headers)"),
-    persona: str | None = Query(None, description="Optional wrestler persona key"),
-    engine: str | None = Query(None, description='Chat engine for this message, "fsm" or "loop" (superusers only)'),
-    session: SessionDep = None,
-    container: ContainerDep = None,
-    settings: SettingsDep = None,
+async def _stream_chat(
+    *,
+    message: str,
+    conversation_id: str | None,
+    persona: str | None,
+    engine: str | None,
+    current_user_id: str,
+    session: Any,
+    container: Any,
+    settings: Any,
 ) -> StreamingResponse:
-    """Stream agent responses with real-time FSM trace events.
-    
-    This endpoint uses Server-Sent Events to stream:
-    - node_start: When a workflow node begins execution
-    - node_complete: When a workflow node completes
-    - tool_result: When a tool returns a result
-    - response: Final response with suggestions
-    - error: If an error occurs
-    
-    Note: Uses token query param because EventSource API cannot send headers.
+    """One chat turn as Server-Sent Events: workflow steps as they happen, then the reply.
+
+    Events: node_start, node_complete, tool_result, response (last, after the turn is saved), error.
+    Both routes below end here; they differ only in where the message and the sign-in come from.
     """
-    # Validate token from query param (EventSource can't send Authorization header)
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token required",
-        )
-    
-    token_data = await authenticate_token(token, settings.secret_key)
-    if token_data is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token",
-        )
-    current_user_id = token_data.user_id
     
     from agent_system.adapters.outbound.fsm import (
         AgentDependencies,
@@ -522,20 +503,39 @@ async def chat_with_agent_stream_post(
     data: AgentRequest,
     current_user_id: CurrentUserId,
     session: SessionDep,
+    container: ContainerDep,
+    settings: SettingsDep,
 ) -> StreamingResponse:
-    """Stream agent responses (POST version for request body support)."""
-    from fastapi import Request
-    from starlette.responses import RedirectResponse
-    
-    # Redirect to GET with query params for SSE compatibility
-    # Most browsers/EventSource only support GET for SSE
-    params = f"message={data.message}"
-    if data.conversation_id:
-        params += f"&conversation_id={data.conversation_id}"
-    
-    return await chat_with_agent_stream(
-        message=data.message,
-        conversation_id=data.conversation_id,
-        current_user_id=current_user_id,
-        session=session,
-    )
+    """Stream a chat turn. The message travels in the request body and the sign-in in the
+    Authorization header, so a long message (a pasted document) is not limited by the length of a
+    web address, and neither the message nor the token appears in a URL or an access log.
+    This is the route the chat screen uses; the browser reads the stream with fetch.
+    """
+    return await _stream_chat(message=data.message, conversation_id=data.conversation_id, persona=data.persona,
+                              engine=data.engine, current_user_id=current_user_id, session=session,
+                              container=container, settings=settings)
+
+
+@router.get("/chat/stream")
+async def chat_with_agent_stream(
+    message: str = Query(..., description="User message"),
+    conversation_id: str | None = Query(None, description="Conversation ID"),
+    token: str | None = Query(None, description="Auth token for SSE (EventSource can't send headers)"),
+    persona: str | None = Query(None, description="Optional wrestler persona key"),
+    engine: str | None = Query(None, description='Chat engine for this message, "fsm" or "loop" (superusers only)'),
+    session: SessionDep = None,
+    container: ContainerDep = None,
+    settings: SettingsDep = None,
+) -> StreamingResponse:
+    """The older form of the route above, for a browser tab still running a page loaded before the
+    change: message and token in the query string, read with EventSource. A message of roughly ten
+    thousand characters or more does not fit in a URL and is dropped before it reaches this code.
+    """
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
+    token_data = await authenticate_token(token, settings.secret_key)
+    if token_data is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    return await _stream_chat(message=message, conversation_id=conversation_id, persona=persona, engine=engine,
+                              current_user_id=token_data.user_id, session=session, container=container,
+                              settings=settings)
