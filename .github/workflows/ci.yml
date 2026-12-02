@@ -55,12 +55,9 @@ jobs:
       - name: Eval suites load and validate
         run: uv run --no-sync python -m agent_system.evals list
 
-      # tests/e2e/api/test_api.py predates the current API and has 7 failing
-      # tests; it is left out until someone repairs or deletes it.
       - name: Unit and e2e tests
         run: >-
           uv run --no-sync python -m pytest tests/unit tests/e2e
-          --deselect tests/e2e/api/test_api.py
           $PYTEST_OPTS -q
 
   integration:
@@ -191,5 +188,4 @@ jobs:
           sh -c "python -m pip install --quiet --user --no-warn-script-location
           pytest==9.0.2 pytest-asyncio==1.3.0
           && python -m pytest tests/unit tests/e2e
-          --deselect tests/e2e/api/test_api.py
           $PYTEST_OPTS -q"
