@@ -10,6 +10,7 @@ Agent System is an intelligent conversational platform that combines:
 - **Knowledge Management**: Neo4j-backed knowledge graph for context and memory
 - **Journal**: Private dated entries on a calendar, feeding the same memory, with their own tool-using agent
 - **Recipes**: Search your own cookbooks, have dishes pitched for what is in the kitchen, keep a list, switch units and scale by exact arithmetic, with dish and ingredient pictures and a wrestling look ([docs/recipes.md](docs/recipes.md))
+- **Scam Calls**: Log a scam call by form, pasted notes or voicemail; look up the numbers, sites and companies the caller gave you; draft the FTC, FCC, carrier and attorney-general reports ([docs/scam-calls.md](docs/scam-calls.md))
 - **Evals and the improvement loop**: Read real conversations, name what went wrong, turn each failure into a check, fix one thing and measure it ([docs/improvement-loop.md](docs/improvement-loop.md); reference in [docs/evals.md](docs/evals.md))
 - **Modern Frontend**: React TypeScript UI with dark mode and real-time updates
 
@@ -52,6 +53,7 @@ frontend/
 │   │   ├── groups/            # Group collaboration
 │   │   ├── journal/           # Journal tab: month calendar, day entries, side conversation
 │   │   ├── recipes/           # Recipes tab: find, pitch, saved list, recipe sheet with unit switching
+│   │   ├── scamcalls/         # Scam Calls tab: log a call, lookups, people-search, reports
 │   │   ├── knowledge/         # Knowledge graph explorer: canvas, filters, node panel, ask panel
 │   │   ├── evals/             # Evals tab: runs, scorecards, predicate-tree viewer
 │   │   ├── settings/          # User settings, API keys

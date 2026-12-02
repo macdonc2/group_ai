@@ -119,6 +119,15 @@ class Settings(BaseSettings):
                     "address the page reader gives); set it to your own, or to an empty value to make no photo lookups",
     )
 
+    # Scam Calls mode
+    scam_extract_model: str | None = Field(default=None, description="Model that reads call notes and transcripts (defaults to default_model)")
+    scam_transcribe_model: str = Field(default="gpt-4o-transcribe", description="OpenAI model for voicemail transcription")
+    twilio_account_sid: str | None = Field(default=None, description="Twilio account for carrier/line-type lookups; unset = off")
+    twilio_auth_token: str | None = Field(default=None, description="Twilio auth token for carrier/line-type lookups")
+    trestle_api_key: str | None = Field(default=None, description="Trestle API key for reverse-phone (people) lookups; unset = off")
+    opencorporates_api_token: str | None = Field(default=None, description="OpenCorporates API token for company registry lookups; unset = search links only")
+    scam_people_searches_per_day: int = Field(default=10, description="Reverse-phone lookups one user may run per 24 hours; 0 turns them off")
+
     # Hard limits on any chat or group turn, whichever engine runs it (including post-reply memory work)
     chat_turn_timeout_s: float = Field(default=240, description="Wall-clock limit for one whole turn")
     chat_turn_max_llm_calls: int = Field(default=30, description="Model calls allowed in one turn (FSM: checked between nodes)")

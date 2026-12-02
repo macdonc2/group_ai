@@ -12,6 +12,7 @@ from agent_system.adapters.inbound.api.routes.knowledge import router as knowled
 from agent_system.adapters.inbound.api.routes.plans import router as plans_router
 from agent_system.adapters.inbound.api.routes.recipes import router as recipes_router
 from agent_system.adapters.inbound.api.routes.research import router as research_router
+from agent_system.adapters.inbound.api.routes.scamcalls import router as scamcalls_router
 from agent_system.adapters.inbound.api.routes.tools import router as tools_router
 
 __all__ = [
@@ -27,5 +28,6 @@ __all__ = [
     "plans_router",
     "recipes_router",
     "research_router",
+    "scamcalls_router",
     "tools_router",
 ]

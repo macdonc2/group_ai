@@ -49,6 +49,7 @@ Authentication answers *who is calling*. Authorization answers *may they touch t
 | Calendar sync accepted any event ID | Caller must be a member of the event's group |
 | (new) Journal entries, suggestions and the per-day conversation | Built owner-scoped from the start: every repository query filters on the caller's user id; another user's entry is 404 |
 | (new) Recipes: imported cookbooks, kept recipes and dish pictures | Owner-scoped the same way; a cookbook is visible only to the account that imported it. Pictures are served by the API with the `Authorization` header and shown as `blob:` addresses, so the image policy stays `img-src 'self'` and no token is in an image URL. Details: [recipes.md](recipes.md) |
+| (new) Scam Calls: logged calls, transcripts, lookups and reverse-phone leads | Owner-scoped the same way. The reverse-phone (people-search) route refuses the caller ID, requires an acknowledgement in the request, is capped per day and writes a log the app never deletes; only name, person/business and city/state are kept from its answer. Voicemail audio is not stored. Lookup links are plain links the person chooses to open. Details: [scam-calls.md](scam-calls.md) |
 
 Decisions:
 

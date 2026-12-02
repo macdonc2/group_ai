@@ -70,6 +70,15 @@ from agent_system.adapters.outbound.persistence.research_models import (
 from agent_system.adapters.outbound.persistence.research_repositories import (
     SQLAlchemyResearchRepository,
 )
+from agent_system.adapters.outbound.persistence.scam_models import (
+    ScamCallModel,
+    ScamItemModel,
+    ScamLookupModel,
+    ScamPeopleSearchLogModel,
+)
+from agent_system.adapters.outbound.persistence.scam_repository import (
+    SQLAlchemyScamRepository,
+)
 
 __all__ = [
     # Database
@@ -100,6 +109,10 @@ __all__ = [
     "RecipeModel",
     "RecipeImageModel",
     "IngredientImageModel",
+    "ScamCallModel",
+    "ScamItemModel",
+    "ScamLookupModel",
+    "ScamPeopleSearchLogModel",
     "ChatImageModel",
     # Mappers
     "UserMapper",
@@ -122,5 +135,6 @@ __all__ = [
     "SQLAlchemyResearchRepository",
     "SQLAlchemyJournalRepository",
     "SQLAlchemyRecipeRepository",
+    "SQLAlchemyScamRepository",
     "SQLAlchemyChatImageStore",
 ]

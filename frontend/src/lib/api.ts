@@ -48,6 +48,15 @@ import type {
   RecipeUnit,
   UnitSystem,
 } from '../types/recipes';
+import type {
+  ItemKind,
+  ItemRole,
+  NewScamCall,
+  ScamCallDetail,
+  ScamCallPatch,
+  ScamCallSummary,
+  ScamStatus,
+} from '../types/scamcalls';
 import { useAuthStore } from '../stores/authStore';
 
 const API_BASE = '/api/v1';
@@ -577,6 +586,48 @@ export const api = {
       }
     }
   },
+
+  // Scam Calls
+  scamStatus: (): Promise<ScamStatus> => fetchApi<ScamStatus>('/scamcalls/status'),
+  scamCalls: (): Promise<ScamCallSummary[]> => fetchApi<ScamCallSummary[]>('/scamcalls/calls'),
+  scamCall: (id: string): Promise<ScamCallDetail> => fetchApi<ScamCallDetail>(`/scamcalls/calls/${id}`),
+  createScamCall: (call: NewScamCall): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>('/scamcalls/calls', { method: 'POST', body: JSON.stringify(call) }),
+  // Multipart upload: no JSON Content-Type, so the browser sets the form boundary itself.
+  createScamCallFromVoicemail: async (audio: File, callerId?: string, calledAt?: string): Promise<ScamCallDetail> => {
+    const form = new FormData();
+    form.append('audio', audio);
+    if (callerId) form.append('caller_id', callerId);
+    if (calledAt) form.append('called_at', calledAt);
+    const response = await fetch(`${API_BASE}/scamcalls/calls/voicemail`, {
+      method: 'POST', headers: getAuthHeaders(), body: form,
+    });
+    if (!response.ok) {
+      if (response.status === 401) useAuthStore.getState().logout();
+      throw new ApiError(response.status, await response.text());
+    }
+    return response.json();
+  },
+  updateScamCall: (id: string, patch: ScamCallPatch): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>(`/scamcalls/calls/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteScamCall: async (id: string): Promise<void> => {
+    await fetchApi(`/scamcalls/calls/${id}`, { method: 'DELETE' });
+  },
+  addScamItem: (callId: string, kind: ItemKind, value: string, role: ItemRole = 'mentioned'): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>(`/scamcalls/calls/${callId}/items`, { method: 'POST', body: JSON.stringify({ kind, value, role }) }),
+  deleteScamItem: async (itemId: string): Promise<void> => {
+    await fetchApi(`/scamcalls/items/${itemId}`, { method: 'DELETE' });
+  },
+  lookUpScamItem: (itemId: string): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>(`/scamcalls/items/${itemId}/lookup`, { method: 'POST' }),
+  peopleSearchScamItem: (itemId: string): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>(`/scamcalls/items/${itemId}/people-search`, {
+      method: 'POST', body: JSON.stringify({ acknowledge_spoofing: true }),
+    }),
+  setScamLookupInReport: (lookupId: string, inReport: boolean): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>(`/scamcalls/lookups/${lookupId}/in-report`, {
+      method: 'PUT', body: JSON.stringify({ in_report: inReport }),
+    }),
 
   // Deep Research
   createResearch: async (question: string, depth: 1 | 2 | 3 = 1, persona?: string | null): Promise<ResearchListItem> => {
