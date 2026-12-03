@@ -46,6 +46,30 @@ class Thresholds:
 
 
 @dataclass(frozen=True)
+class CheckStat:
+    """What the quality checks need from one checked turn (`turn_checks`)."""
+
+    flags: tuple[str, ...] = ()
+    tool_calls: int = 0
+    tool_failures: int = 0
+    searches: int = 0
+    searches_empty: int = 0
+
+
+@dataclass(frozen=True)
+class QualityThresholds:
+    """Over a day, not an hour: these are slow problems, and an hour of a small app holds too
+    few searches or tool calls for a share to mean anything."""
+
+    window_hours: int = 24
+    searches_min: int = 5               # at least this many web searches in the window ...
+    search_empty_share: float = 0.3     # ... and at least this share of them came back empty
+    tool_failures_min: int = 3
+    tool_failure_share: float = 0.2
+    flagged_turns_min: int = 3          # turns carrying the same check flag
+
+
+@dataclass(frozen=True)
 class Alert:
     code: str
     summary: str                         # safe to show publicly: no amounts, no user data
@@ -61,6 +85,9 @@ SUMMARIES = {
     "slow_turns": "Recent chat turns are far slower than normal. Check model latency and the databases.",
     "spend_hour": "Model spend in the last hour is over budget. Look for a runaway loop or unusual traffic.",
     "spend_day": "Model spend in the last 24 hours is over budget.",
+    "search_empty": "A large share of web searches in the last day returned no results. Check the search provider.",
+    "tool_failures": "A large share of tool calls in the last day reported failure. Check the backend log for which tool.",
+    "search_ungrounded": "Several recent turns searched the web for a figure the model supplied itself. Review the flagged conversations.",
 }
 
 
@@ -114,4 +141,27 @@ def evaluate(turns: list[TurnStat], spend_day_usd: float, t: Thresholds = DEFAUL
         alerts.append(Alert("spend_hour", SUMMARIES["spend_hour"], {"spent_usd": round(spend_hour, 2), "limit_usd": t.spend_hour_usd}))
     if t.spend_day_usd and spend_day_usd > t.spend_day_usd:
         alerts.append(Alert("spend_day", SUMMARIES["spend_day"], {"spent_usd": round(spend_day_usd, 2), "limit_usd": t.spend_day_usd}))
+    return alerts
+
+
+QUALITY_DEFAULTS = QualityThresholds()
+
+
+def evaluate_quality(checks: list[CheckStat], t: QualityThresholds = QUALITY_DEFAULTS) -> list[Alert]:
+    """Alerts from the per-turn checks over one window. These say the agent is answering but
+    answering badly, which no outcome or latency rule can see."""
+    alerts: list[Alert] = []
+    searches = sum(c.searches for c in checks)
+    empty = sum(c.searches_empty for c in checks)
+    if searches >= t.searches_min and empty / searches >= t.search_empty_share:
+        alerts.append(Alert("search_empty", SUMMARIES["search_empty"], {"searches": searches, "empty": empty}))
+
+    calls = sum(c.tool_calls for c in checks)
+    failures = sum(c.tool_failures for c in checks)
+    if failures >= t.tool_failures_min and failures / calls >= t.tool_failure_share:
+        alerts.append(Alert("tool_failures", SUMMARIES["tool_failures"], {"tool_calls": calls, "failures": failures}))
+
+    ungrounded = sum("search_ungrounded" in c.flags for c in checks)
+    if ungrounded >= t.flagged_turns_min:
+        alerts.append(Alert("search_ungrounded", SUMMARIES["search_ungrounded"], {"flagged_turns": ungrounded, "turns": len(checks)}))
     return alerts

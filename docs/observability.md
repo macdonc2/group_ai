@@ -179,6 +179,19 @@ one GitHub issue labelled `prod-alert`, assigned to the repository owner
 | `spend_hour` | Model spend in the last hour is over $5 | `ALERT_SPEND_HOUR_USD` (0 = off) |
 | `spend_day` | Model spend in the last 24 hours is over $20 | `ALERT_SPEND_DAY_USD` (0 = off) |
 
+**Answering, but badly: the per-turn checks.** The rules above look at how a turn ended. They cannot see an agent that answers every time and answers badly, such as a search provider returning nothing. So every turn is also checked in code when its trace is saved (`evals/turn_checks.py`), and the result is stored in `turn_checks`: one row per turn with its flags (`turn_error`, `tool_failed`, `search_empty`, `search_ungrounded`) and the counts needed for rates. No model is called. Turns stored before the checks existed are checked once at startup, keeping their own dates.
+
+`/health/alerts` reads the last 24 hours of that table (`evaluate_quality`). A day, not an hour, because an hour of a small app holds too few searches for a share to mean anything.
+
+| Code | Fires when |
+|---|---|
+| `search_empty` | At least 5 web searches, and at least 30% of them returned no results |
+| `tool_failures` | At least 3 tool calls reported failure, and they are at least 20% of all tool calls |
+| `search_ungrounded` | At least 3 turns searched for a number the model was not given |
+
+A flag is a reason to read a turn, not a verdict: the search check has known false flags and misses. The review queue's default order, "Flagged first", lists flagged conversations ahead of a shuffle of the rest, so the likeliest failures are read first and the rest is still a fair sample.
+
+
 Every count-based rule has a minimum count as well as a share. This is a single-user app: an hour may hold three turns, and a share alone would fire on one bad turn out of one.
 
 `no_credits` and `key_rejected` are the exception, and fire on a single turn. The provider states the reason, the condition does not fix itself, and it stops every model feature, so waiting for a second or third failure only delays the page. The cause is read from the provider's status and error code when a turn fails (`llm/failures.py::failure_cause`) and stored on the turn's trace as `error_cause`.

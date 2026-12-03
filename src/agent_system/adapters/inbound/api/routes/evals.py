@@ -22,6 +22,7 @@ from agent_system.adapters.outbound.persistence import (
     EvalHumanLabelModel,
     EvalRunModel,
     TraceReviewModel,
+    TurnCheckModel,
     TurnTraceModel,
 )
 
@@ -479,7 +480,7 @@ async def review_queue(
     show: Literal["unreviewed", "reviewed", "failed", "all"] = "unreviewed",
     source: str | None = Query(None, max_length=16),
     mode: str | None = Query(None, max_length=60, description="Only reviews carrying this failure mode"),
-    order: Literal["recent", "random"] = "random",
+    order: Literal["recent", "random", "flagged"] = "random",
     since_days: int = Query(30, ge=1, le=365),
     limit: int = Query(100, ge=1, le=200),
 ) -> dict[str, Any]:
@@ -487,7 +488,10 @@ async def review_queue(
 
     A conversation is listed when one of its turns falls in the window. `order=random` is a
     fixed shuffle (see `trace_review.shuffled`), so reading from the top samples the whole
-    window instead of the newest conversations.
+    window instead of the newest conversations. `order=flagged` puts the conversations a code
+    check flagged (`turn_checks`) first and the rest after, each group in that same shuffle:
+    the flagged ones are the likeliest failures, and the shuffled rest is still a fair sample
+    of what the checks cannot see.
     """
     from agent_system.evals.search_grounding import check_turns
     from agent_system.evals.trace_review import normalise_mode, shuffled, unit_for
@@ -512,6 +516,14 @@ async def review_queue(
         entry["last_at"] = max(entry["last_at"], row.created_at)
     reviews = await _reviews_by_unit(session, token.user_id)
     wanted_mode = normalise_mode(mode) if mode else None
+    all_ids = [tid for u in units.values() for tid in u["trace_ids"]]
+    stored_flags: dict[str, list[str]] = {}
+    for start in range(0, len(all_ids), 500):
+        stored_flags.update((tid, list(flags or [])) for tid, flags in (await session.execute(
+            select(TurnCheckModel.trace_id, TurnCheckModel.flags)
+            .where(TurnCheckModel.trace_id.in_(all_ids[start:start + 500])))).all())
+    for u in units.values():
+        u["flags"] = sorted({f for tid in u["trace_ids"] for f in stored_flags.get(tid, [])})
 
     def keep(unit_id: str) -> bool:
         review = reviews.get(unit_id)
@@ -529,6 +541,10 @@ async def review_queue(
     if order == "random":
         by_id = {u["id"]: u for u in kept}
         kept = [by_id[i] for i in shuffled(by_id)]
+    elif order == "flagged":
+        by_id = {u["id"]: u for u in kept}
+        mixed = [by_id[i] for i in shuffled(by_id)]
+        kept = [u for u in mixed if u["flags"]] + [u for u in mixed if not u["flags"]]
     else:
         kept.sort(key=lambda u: u["last_at"], reverse=True)
     page = kept[:limit]
@@ -546,6 +562,7 @@ async def review_queue(
         return {
             "id": u["id"], "kind": u["kind"], "source": u["source"], "title": u["title"], "turns": u["turns"],
             "auto_flags": len(flags),  # search queries carrying a number the model was not given
+            "flags": u["flags"],       # what the per-turn code checks stored (evals/turn_checks.py)
             "errors": len(errors), "error": errors[0] if errors else None,
             "tools": sum(len(t.get("tool_calls") or []) for t in traces),
             "cost_usd": round(u["cost_usd"], 6), "last_at": u["last_at"].isoformat() if u["last_at"] else None,
@@ -553,7 +570,7 @@ async def review_queue(
         }
 
     return {"total": len(kept), "window_units": len(units), "window_turns": sum(u["turns"] for u in units.values()),
-            "items": [item(u) for u in page]}
+            "flagged": sum(1 for u in kept if u["flags"]), "items": [item(u) for u in page]}
 
 
 @router.get("/review/summary")

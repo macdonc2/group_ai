@@ -35,6 +35,21 @@ class TurnTraceModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
 
 
+class TurnCheckModel(Base):
+    """What the code checks found on one stored turn (`evals/turn_checks.py`), written when the
+    trace is saved. One row per trace, flagged or not, so a missing row means "not checked" and
+    the counts can be used as denominators."""
+
+    __tablename__ = "turn_checks"
+
+    trace_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    flags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # {"tool_calls", "tool_failures", "searches", "searches_empty"}
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
 class EvalRunModel(Base):
     __tablename__ = "eval_runs"
 

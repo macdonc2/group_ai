@@ -339,6 +339,7 @@ export interface ReviewQueueItem {
   error: string | null;
   tools: number;
   auto_flags?: number; // search queries carrying a number the model was not given
+  flags?: string[]; // what the per-turn code checks stored: turn_error, tool_failed, search_empty, search_ungrounded
   cost_usd: number | null;
   last_at: string | null;
   review: TraceReview | null;
@@ -348,6 +349,7 @@ export interface ReviewQueue {
   total: number;
   window_units: number;
   window_turns: number;
+  flagged?: number; // of `total`, how many a code check flagged
   items: ReviewQueueItem[];
 }
 
@@ -413,4 +415,4 @@ export interface ReviewSummary {
 }
 
 export type ReviewShow = 'unreviewed' | 'reviewed' | 'failed' | 'all';
-export type ReviewOrder = 'random' | 'recent';
+export type ReviewOrder = 'flagged' | 'random' | 'recent';

@@ -11,6 +11,7 @@ from agent_system.adapters.outbound.persistence.eval_models import (
     EvalHumanLabelModel,
     EvalRunModel,
     TraceReviewModel,
+    TurnCheckModel,
     TurnTraceModel,
 )
 from agent_system.adapters.outbound.persistence.group_repositories import (
@@ -89,6 +90,7 @@ __all__ = [
     "ResearchJobModel",
     "ResearchFigureModel",
     "ResearchAudioModel",
+    "TurnCheckModel",
     "TurnTraceModel",
     "TraceReviewModel",
     "ConversationReviewModel",

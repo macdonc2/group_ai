@@ -126,6 +126,45 @@ def test_random_order_is_the_same_on_every_request(world):
     assert sorted(first) == sorted([RUNNING, SOLO, JOURNAL, "t:pitch-1", "t:pitch-2"])
 
 
+def _add_check(db_path, trace_id: str, user_id: str, flags: list[str]) -> None:
+    """What the per-turn checks would have stored when the trace was saved."""
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO turn_checks (trace_id, user_id, flags, stats, created_at) VALUES (?, ?, ?, ?, ?)",
+                   (trace_id, user_id, json.dumps(flags), "{}", _stamp(1)))
+
+
+def test_flagged_order_puts_what_a_check_flagged_first_and_keeps_the_rest_shuffled(world):
+    shuffled = _ids(world)
+    _add_check(world["db_path"], "run-1", world["alice_id"], [])
+    _add_check(world["db_path"], "run-2", world["alice_id"], ["search_empty"])
+    _add_check(world["db_path"], "pitch-1", world["alice_id"], ["tool_failed", "search_empty"])
+
+    queue = _queue(world, order="flagged")
+    ids = [item["id"] for item in queue["items"]]
+    flagged = {RUNNING, "t:pitch-1"}
+    assert set(ids[:2]) == flagged
+    assert queue["flagged"] == 2
+    assert ids[:2] == [i for i in shuffled if i in flagged]          # each group in the usual shuffle
+    assert ids[2:] == [i for i in shuffled if i not in flagged]
+    by_id = {item["id"]: item for item in queue["items"]}
+    assert by_id[RUNNING]["flags"] == ["search_empty"]               # the conversation carries its turns' flags
+    assert by_id["t:pitch-1"]["flags"] == ["search_empty", "tool_failed"]
+    assert by_id[SOLO]["flags"] == []
+    assert _ids(world) == shuffled                                   # the plain shuffle is unchanged
+
+
+def test_the_alerts_endpoint_reports_what_the_checks_found(world):
+    with sqlite3.connect(world["db_path"]) as db:
+        for n in range(3):
+            db.execute("INSERT INTO turn_checks (trace_id, user_id, flags, stats, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (f"day-{n}", world["alice_id"], json.dumps(["search_empty"]),
+                        json.dumps({"tool_calls": 2, "tool_failures": 0, "searches": 2, "searches_empty": 1}), _stamp(600)))
+    body = world["client"].get("/health/alerts").json()
+    assert body["status"] == "alerting"
+    assert body["quality_window_hours"] == 24
+    assert "search_empty" in [a["code"] for a in body["alerts"]]
+
+
 def test_a_conversation_is_read_whole_in_turn_order(world):
     detail = _unit(world, RUNNING).json()
     assert [t["trace_id"] for t in detail["turns"]] == ["run-1", "run-2", "run-3"]
