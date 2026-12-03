@@ -3,6 +3,7 @@ import { AlertCircle, X } from 'lucide-react';
 import { useScamStore } from '../../stores/scamStore';
 import { NewCallForm } from './NewCallForm';
 import { CallSheet } from './CallSheet';
+import { SharedList } from './SharedList';
 
 /** The Scam Calls tab: log a call, look up what the caller gave away, and copy out the reports. */
 export function ScamCallsView() {
@@ -12,13 +13,14 @@ export function ScamCallsView() {
   const error = useScamStore((s) => s.error);
   const dismiss = useScamStore((s) => s.dismiss);
   const status = useScamStore((s) => s.status);
+  const showList = useScamStore((s) => s.showList);
 
   useEffect(() => { void init(); }, [init]);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {!openId && (
+        {!openId && !showList && (
           <header className="space-y-1">
             <h1 className="text-2xl font-semibold">Log a scam call</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -35,7 +37,7 @@ export function ScamCallsView() {
             <button type="button" onClick={dismiss} aria-label="Dismiss"><X className="w-4 h-4" /></button>
           </div>
         )}
-        {openId && call ? <CallSheet /> : <NewCallForm />}
+        {showList ? <SharedList /> : openId && call ? <CallSheet /> : <NewCallForm />}
       </div>
     </div>
   );

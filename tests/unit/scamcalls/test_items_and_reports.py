@@ -185,3 +185,15 @@ async def test_web_mentions_keeps_exact_matches_and_drops_people_search_sites(mo
     assert [link["url"] for link in found.links] == ["https://complaints.example/888", "https://forum.example/t/1"]
     assert found.data["people_search_sites_skipped"] == 1
     assert lookups.phone_search_text("+18885550199") == "888-555-0199 scam"
+
+
+def test_share_rule():
+    from agent_system.domain.scamcalls.entities import share_allowed
+
+    assert share_allowed(Kind.PHONE, Role.CALLBACK) is None
+    assert share_allowed(Kind.PHONE, Role.MENTIONED) is None
+    assert share_allowed(Kind.WEBSITE, Role.MENTIONED) is None
+    assert share_allowed(Kind.EMAIL, Role.MENTIONED) is None
+    for kind in (Kind.PERSON, Kind.COMPANY, Kind.PAYMENT):
+        assert share_allowed(kind, Role.MENTIONED) is not None
+    assert share_allowed(Kind.PHONE, Role.CALLER_ID) is not None

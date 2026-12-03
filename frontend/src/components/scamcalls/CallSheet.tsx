@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, Search, Trash2, UserSearch, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Loader2, Megaphone, Search, Trash2, UserSearch, X } from 'lucide-react';
 import { useScamStore } from '../../stores/scamStore';
 import type { CallType, ItemKind, ItemRole, ScamItem, ScamLookup, ScamReport } from '../../types/scamcalls';
 
@@ -114,6 +114,30 @@ function PeopleSearch({ item }: { item: ScamItem }) {
   );
 }
 
+function ShareControl({ item }: { item: ScamItem }) {
+  const share = useScamStore((s) => s.share);
+  const busy = useScamStore((s) => s.busy);
+  const others = item.on_list ? item.on_list.accounts - (item.shared_by_me ? 1 : 0) : 0;
+  if (item.share_blocked) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <button type="button" disabled={busy === `share:${item.id}`} onClick={() => void share(item.id, !item.shared_by_me)}
+        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 disabled:opacity-50 ${
+          item.shared_by_me
+            ? 'border-emerald-500 text-emerald-700 dark:text-emerald-400'
+            : 'border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+        <Megaphone size={13} /> {item.shared_by_me ? 'On the shared scam list (click to withdraw)' : 'Add to the shared scam list'}
+      </button>
+      {others > 0 && (
+        <span className="text-amber-700 dark:text-amber-400 font-medium">
+          {others} other {others === 1 ? 'account has' : 'accounts have'} reported this
+        </span>
+      )}
+      {item.on_list?.status === 'approved' && <span className="text-slate-500">· on the public list</span>}
+    </div>
+  );
+}
+
 function ItemCard({ item }: { item: ScamItem }) {
   const lookUp = useScamStore((s) => s.lookUp);
   const removeItem = useScamStore((s) => s.removeItem);
@@ -147,6 +171,7 @@ function ItemCard({ item }: { item: ScamItem }) {
       </div>
       {basic.map((l) => <LookupBlock key={l.id} lookup={l} />)}
       {leads.map((l) => <LookupBlock key={l.id} lookup={l} />)}
+      <ShareControl item={item} />
       <PeopleSearch item={item} />
     </li>
   );

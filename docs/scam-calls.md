@@ -90,6 +90,38 @@ This is the lookup that can name a private person, so it has its own route
    reports (FTC, attorney general, IC3), labelled "Unverified reverse-phone lookup". It never
    appears in the FCC, carrier or abuse reports.
 
+## The shared scam list
+
+Scam infrastructure is worth publishing: a callback number, website or email the scammer gave
+out is something they control, and listing it warns the next person before they pay. A
+person's name is not. So the list holds only what `entities.share_allowed` accepts:
+
+| Shared | Never shared, and why |
+|---|---|
+| Callback and mentioned numbers | Caller IDs: usually faked with someone else's number |
+| Websites | Names: fake, or someone else's |
+| Email addresses | Companies: usually the real company being impersonated |
+| | Payment text: can contain a real person's name |
+| | Reverse-phone results: lookups, never items |
+
+How it works:
+
+- **Share** is a button on an item in your own call (`PUT /scamcalls/items/{id}/share`;
+  `DELETE` withdraws). One share per account per value, so the count is a count of accounts.
+  Deleting the item or the call withdraws your share; an entry nobody shares any more is removed.
+- **Every signed-in account** sees the list (`GET /scamcalls/shared`), and a call that contains
+  a listed value says "N other accounts have reported this". That cross-check is what makes a
+  repeat callback number stand out.
+- **The public page** (`/scam-list`, data from `GET /api/v1/public/scam-list`, no sign-in) shows
+  only entries an admin approved (`PUT /scamcalls/shared/{id}/status`). It shows the value, the
+  number of accounts and dates, never which account shared it.
+- **Hidden** entries vanish from the public page and from non-admins, and stay hidden if anyone
+  shares the value again, so a wrongly listed number cannot be re-added by sharing it.
+
+The review step exists because anyone with an account can share a number as a "callback", and
+a number published by mistake could be someone's own phone. Check a value (look it up, check its
+complaint history) before making it public.
+
 ## Reports
 
 `build_reports` writes, from the call's data only:
@@ -105,8 +137,9 @@ This is the lookup that can name a private person, so it has its own route
 
 ## Data and privacy
 
-- Tables: `scam_calls`, `scam_items`, `scam_lookups`, `scam_people_search_log`, created at
-  startup. Every query is filtered by the owner's id; another account's ids return 404.
+- Tables: `scam_calls`, `scam_items`, `scam_lookups`, `scam_people_search_log`, `scam_shared` and
+  `scam_shares`, created at startup. Every query on calls, items and lookups is filtered by the
+  owner's id; another account's ids return 404. The shared list is the one cross-account table.
 - Voicemail audio is sent to OpenAI for transcription and not stored; the transcript is.
 - No real call data belongs in this repository (it is public): tests use made-up 555 numbers.
 - Lookup links open in a new tab only when you click them. The page never loads anything from

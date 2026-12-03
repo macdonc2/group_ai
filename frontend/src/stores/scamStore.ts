@@ -8,6 +8,8 @@ import type {
   ScamCallPatch,
   ScamCallSummary,
   ScamStatus,
+  SharedEntry,
+  SharedStatus,
 } from '../types/scamcalls';
 
 /** The server's own words for a failed request ("detail" in FastAPI's error body). */
@@ -27,6 +29,8 @@ interface ScamState {
   status: ScamStatus | null;
   calls: ScamCallSummary[];
   openId: string | null;           // null = the new-call form
+  showList: boolean;               // the shared scam list instead of a call
+  shared: SharedEntry[];
   call: ScamCallDetail | null;
   busy: string | null;             // what is running: 'save', 'lookup:<item id>', 'people:<item id>', …
   error: string | null;
@@ -41,6 +45,9 @@ interface ScamState {
   lookUp: (itemId: string) => Promise<void>;
   peopleSearch: (itemId: string) => Promise<void>;
   setInReport: (lookupId: string, inReport: boolean) => Promise<void>;
+  share: (itemId: string, share: boolean) => Promise<void>;
+  openList: () => Promise<void>;
+  review: (id: string, status: SharedStatus) => Promise<void>;
   dismiss: () => void;
 }
 
@@ -73,6 +80,8 @@ export const useScamStore = create<ScamState>((set, get) => {
     status: null,
     calls: [],
     openId: null,
+    showList: false,
+    shared: [],
     call: null,
     busy: null,
     error: null,
@@ -80,6 +89,7 @@ export const useScamStore = create<ScamState>((set, get) => {
     init: refreshList,
 
     open: async (id) => {
+      set({ showList: false });
       if (id === null) {
         set({ openId: null, call: null, error: null });
         return;
@@ -136,6 +146,24 @@ export const useScamStore = create<ScamState>((set, get) => {
 
     setInReport: async (lookupId, inReport) => {
       await run(`tick:${lookupId}`, () => api.setScamLookupInReport(lookupId, inReport));
+    },
+
+    share: async (itemId, share) => {
+      await run(`share:${itemId}`, () => api.shareScamItem(itemId, share));
+    },
+
+    openList: async () => {
+      set({ showList: true, openId: null, call: null });
+      await run('list', async () => {
+        set({ shared: await api.scamSharedList() });
+      });
+    },
+
+    review: async (id, status) => {
+      await run(`review:${id}`, async () => {
+        const entry = await api.reviewScamShared(id, status);
+        set({ shared: get().shared.map((e) => (e.id === id ? entry : e)) });
+      });
     },
 
     dismiss: () => set({ error: null }),

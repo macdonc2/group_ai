@@ -8,7 +8,7 @@ rather than relying on the database's cascade, which SQLite does not enforce by 
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_system.adapters.outbound.persistence.scam_models import (
@@ -16,6 +16,8 @@ from agent_system.adapters.outbound.persistence.scam_models import (
     ScamItemModel,
     ScamLookupModel,
     ScamPeopleSearchLogModel,
+    ScamSharedModel,
+    ScamShareModel,
 )
 
 
@@ -46,6 +48,7 @@ class SQLAlchemyScamRepository:
         if row is None:
             return False
         item_ids = select(ScamItemModel.id).where(ScamItemModel.call_id == call_id, ScamItemModel.user_id == user_id)
+        await self._withdraw_shares(user_id, item_ids)
         await self._session.execute(delete(ScamLookupModel).where(
             ScamLookupModel.item_id.in_(item_ids), ScamLookupModel.user_id == user_id))
         await self._session.execute(delete(ScamItemModel).where(
@@ -81,6 +84,7 @@ class SQLAlchemyScamRepository:
         row = await self.item(item_id, user_id)
         if row is None:
             return False
+        await self._withdraw_shares(user_id, [item_id])
         await self._session.execute(delete(ScamLookupModel).where(
             ScamLookupModel.item_id == item_id, ScamLookupModel.user_id == user_id))
         await self._session.delete(row)
@@ -131,3 +135,75 @@ class SQLAlchemyScamRepository:
         stmt = (select(ScamPeopleSearchLogModel).where(ScamPeopleSearchLogModel.user_id == user_id)
                 .order_by(ScamPeopleSearchLogModel.created_at.desc()).limit(limit))
         return list((await self._session.execute(stmt)).scalars())
+
+    # ---- the shared scam list (across accounts) ---------------------------------------------
+
+    async def share(self, user_id: str, item: ScamItemModel) -> ScamSharedModel:
+        """Put an item's value on the shared list for this account (once per account per value)."""
+        stmt = select(ScamSharedModel).where(ScamSharedModel.kind == item.kind, ScamSharedModel.value == item.value)
+        shared = (await self._session.execute(stmt)).scalar_one_or_none()
+        if shared is None:
+            shared = ScamSharedModel(id=str(uuid4()), kind=item.kind, value=item.value, status="pending",
+                                     created_at=datetime.utcnow())
+            self._session.add(shared)
+            await self._session.flush()
+        mine = select(ScamShareModel).where(ScamShareModel.shared_id == shared.id, ScamShareModel.user_id == user_id)
+        if (await self._session.execute(mine)).scalar_one_or_none() is None:
+            self._session.add(ScamShareModel(id=str(uuid4()), shared_id=shared.id, user_id=user_id, item_id=item.id,
+                                             created_at=datetime.utcnow()))
+            await self._session.flush()
+        return shared
+
+    async def unshare(self, user_id: str, item_id: str) -> None:
+        await self._withdraw_shares(user_id, [item_id])
+
+    async def _withdraw_shares(self, user_id: str, item_ids: object) -> None:
+        """Remove this account's shares made from these items; drop list entries nobody shares any
+        more, except hidden ones, which stay so the same value cannot be re-listed by sharing it again."""
+        shared_ids = list((await self._session.execute(select(ScamShareModel.shared_id).where(
+            ScamShareModel.user_id == user_id, ScamShareModel.item_id.in_(item_ids)))).scalars())
+        if not shared_ids:
+            return
+        await self._session.execute(delete(ScamShareModel).where(
+            ScamShareModel.user_id == user_id, ScamShareModel.item_id.in_(item_ids)))
+        still = select(ScamShareModel.shared_id).where(ScamShareModel.shared_id.in_(shared_ids))
+        await self._session.execute(delete(ScamSharedModel).where(
+            ScamSharedModel.id.in_(shared_ids), ScamSharedModel.id.not_in(still), ScamSharedModel.status != "hidden"))
+
+    async def shared_list(self, *, statuses: tuple[str, ...], values: list[str] | None = None,
+                          ) -> list[tuple[ScamSharedModel, int, datetime | None, datetime | None]]:
+        """Entries with the given statuses, each with the number of accounts sharing it and the first
+        and last time it was shared. Most-reported first."""
+        accounts = func.count(func.distinct(ScamShareModel.user_id))
+        stmt = (select(ScamSharedModel, accounts, func.min(ScamShareModel.created_at), func.max(ScamShareModel.created_at))
+                .outerjoin(ScamShareModel, ScamShareModel.shared_id == ScamSharedModel.id)
+                .where(ScamSharedModel.status.in_(statuses))
+                .where(ScamSharedModel.value.in_(values) if values is not None else true())
+                .group_by(ScamSharedModel.id)
+                .order_by(accounts.desc(), func.max(ScamShareModel.created_at).desc()))
+        return [(row, int(n), first, last) for row, n, first, last in (await self._session.execute(stmt)).all()]
+
+    async def shared_entry(self, shared_id: str) -> ScamSharedModel | None:
+        return await self._session.get(ScamSharedModel, shared_id)
+
+    async def shared_for(self, pairs: list[tuple[str, str]]) -> dict[tuple[str, str], tuple[ScamSharedModel, int]]:
+        """The list entries (and account counts) for these (kind, value) pairs."""
+        if not pairs:
+            return {}
+        out = {}
+        rows = await self.shared_list(statuses=("pending", "approved", "hidden"), values=[v for _, v in pairs])
+        for row, n, _, _ in rows:
+            if (row.kind, row.value) in pairs:
+                out[(row.kind, row.value)] = (row, n)
+        return out
+
+    async def my_shared_items(self, user_id: str, item_ids: list[str]) -> set[str]:
+        if not item_ids:
+            return set()
+        stmt = select(ScamShareModel.item_id).where(ScamShareModel.user_id == user_id,
+                                                    ScamShareModel.item_id.in_(item_ids))
+        return set((await self._session.execute(stmt)).scalars())
+
+    async def my_shared_ids(self, user_id: str) -> set[str]:
+        stmt = select(ScamShareModel.shared_id).where(ScamShareModel.user_id == user_id)
+        return set((await self._session.execute(stmt)).scalars())

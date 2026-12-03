@@ -27,6 +27,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field, StringConstraints
 
+from agent_system.adapters.inbound.api.auth import RequireSuperuser
 from agent_system.adapters.inbound.api.dependencies import (
     CurrentUserId,
     SessionDep,
@@ -49,6 +50,7 @@ from agent_system.domain.scamcalls.reports import CallFacts, ItemFacts, build_re
 from agent_system.domain.value_objects import UserId
 
 router = APIRouter(prefix="/scamcalls", tags=["scamcalls"])
+public_router = APIRouter(prefix="/public", tags=["public"])     # no sign-in: the approved scam list only
 logger = logging.getLogger(__name__)
 
 Value = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -120,6 +122,17 @@ class ItemRead(BaseModel):
     lookups: list[LookupRead]
     can_look_up: bool
     people_search_blocked: str | None      # why a reverse-phone lookup may not run; None = it may
+    share_blocked: str | None = None       # why it may not go on the shared list; None = it may
+    shared_by_me: bool = False
+    on_list: ListMark | None = None      # the shared list's entry for this value, if any
+
+
+class ListMark(BaseModel):
+    accounts: int
+    status: str
+
+
+ItemRead.model_rebuild()
 
 
 class ReportRead(BaseModel):
@@ -158,6 +171,30 @@ class StatusRead(BaseModel):
     people_searches_per_day: int
     people_searches_today: int
     transcription: bool
+
+
+class SharedEntry(BaseModel):
+    id: str
+    kind: Kind
+    value: str
+    display: str
+    accounts: int
+    first_shared: datetime | None
+    last_shared: datetime | None
+    status: str
+    shared_by_me: bool = False
+
+
+class PublicEntry(BaseModel):
+    kind: Kind
+    display: str
+    accounts: int
+    first_shared: datetime | None
+    last_shared: datetime | None
+
+
+class StatusIn(BaseModel):
+    status: Literal["pending", "approved", "hidden"]
 
 
 class LogRead(BaseModel):
@@ -237,11 +274,16 @@ def _lookup_read(row: ScamLookupModel) -> LookupRead:
                       links=list(row.links), cost_usd=row.cost_usd, in_report=row.in_report, created_at=row.created_at)
 
 
-def _item_read(row: ScamItemModel, lookups: list[ScamLookupModel]) -> ItemRead:
+def _item_read(row: ScamItemModel, lookups: list[ScamLookupModel], *, shared_by_me: bool = False,
+               mark: tuple[Any, int] | None = None, admin: bool = False) -> ItemRead:
     kind, role = Kind(row.kind), Role(row.role)
+    on_list = None
+    if mark is not None and (mark[0].status != "hidden" or admin):
+        on_list = ListMark(accounts=mark[1], status=mark[0].status)
     return ItemRead(id=row.id, kind=kind, role=role, value=row.value, display=ent.display(kind, row.value),
                     origin=Origin(row.origin), quote=row.quote, lookups=[_lookup_read(x) for x in lookups],
-                    can_look_up=kind in LOOKUP_KINDS, people_search_blocked=ent.people_search_allowed(kind, role))
+                    can_look_up=kind in LOOKUP_KINDS, people_search_blocked=ent.people_search_allowed(kind, role),
+                    share_blocked=ent.share_allowed(kind, role), shared_by_me=shared_by_me, on_list=on_list)
 
 
 def _caller_id(items: list[ScamItemModel]) -> str | None:
@@ -274,12 +316,15 @@ async def _detail(session: Any, call: ScamCallModel, user_id: str) -> CallDetail
     for row in lookups:
         by_item.setdefault(row.item_id, []).append(row)
     reports = build_reports(_facts(call, items, lookups, user.timezone or "UTC"))
+    mine = await repo.my_shared_items(user_id, [i.id for i in items])
+    marks = await repo.shared_for([(i.kind, i.value) for i in items if Kind(i.kind) in ent.SHAREABLE])
     return CallDetail(
         id=call.id, entered_by=call.entered_by, called_at=call.called_at, caller_id=_caller_id(items),
         claimed_to_be=call.claimed_to_be, item_count=len(items), created_at=call.created_at,
         asked_for=call.asked_for, call_type=call.call_type, money_lost=call.money_lost, text=call.text,
         suggestions=dict(call.suggestions or {}),
-        items=[_item_read(i, by_item.get(i.id, [])) for i in items],
+        items=[_item_read(i, by_item.get(i.id, []), shared_by_me=i.id in mine, admin=user.is_superuser,
+                          mark=marks.get((i.kind, i.value))) for i in items],
         reports=[ReportRead(**r.__dict__) for r in reports],
         cost_usd=round(sum(x.cost_usd for x in lookups) + float((call.suggestions or {}).get("cost_usd", 0)), 4),
     )
@@ -538,3 +583,75 @@ async def people_search_log(current_user_id: CurrentUserId, session: SessionDep)
     rows = await SQLAlchemyScamRepository(session).people_search_log(current_user_id)
     return [LogRead(created_at=r.created_at, number=r.number, role=r.role, provider=r.provider, status=r.status,
                     call_id=r.call_id) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# The shared scam list
+# ---------------------------------------------------------------------------
+
+
+def _entry(row: Any, accounts: int, first: datetime | None, last: datetime | None, mine: set[str]) -> SharedEntry:
+    kind = Kind(row.kind)
+    return SharedEntry(id=row.id, kind=kind, value=row.value, display=ent.display(kind, row.value),
+                       accounts=accounts, first_shared=first, last_shared=last, status=row.status,
+                       shared_by_me=row.id in mine)
+
+
+@router.put("/items/{item_id}/share")
+async def share_item(item_id: str, current_user_id: CurrentUserId, session: SessionDep) -> CallDetail:
+    """Put a number, site or email the scammer gave out on the list every account can see."""
+    repo = SQLAlchemyScamRepository(session)
+    item = await repo.item(item_id, current_user_id)
+    if item is None:
+        raise _not_found("Item")
+    if (why := ent.share_allowed(Kind(item.kind), Role(item.role))) is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=why)
+    await repo.share(current_user_id, item)
+    await session.commit()
+    return await _detail(session, await repo.call(item.call_id, current_user_id), current_user_id)
+
+
+@router.delete("/items/{item_id}/share")
+async def unshare_item(item_id: str, current_user_id: CurrentUserId, session: SessionDep) -> CallDetail:
+    repo = SQLAlchemyScamRepository(session)
+    item = await repo.item(item_id, current_user_id)
+    if item is None:
+        raise _not_found("Item")
+    await repo.unshare(current_user_id, item.id)
+    await session.commit()
+    return await _detail(session, await repo.call(item.call_id, current_user_id), current_user_id)
+
+
+@router.get("/shared")
+async def shared_list(current_user_id: CurrentUserId, session: SessionDep) -> list[SharedEntry]:
+    """The shared list as signed-in accounts see it: pending and approved entries; admins also see hidden ones."""
+    repo = SQLAlchemyScamRepository(session)
+    user = await _user(session, current_user_id)
+    statuses = ("pending", "approved", "hidden") if user.is_superuser else ("pending", "approved")
+    mine = await repo.my_shared_ids(current_user_id)
+    return [_entry(row, n, first, last, mine) for row, n, first, last in await repo.shared_list(statuses=statuses)
+            if n > 0 or user.is_superuser]
+
+
+@router.put("/shared/{shared_id}/status")
+async def review_shared(shared_id: str, payload: StatusIn, admin: RequireSuperuser, session: SessionDep) -> SharedEntry:
+    """Admins approve an entry for the public page, hide it, or send it back to pending."""
+    repo = SQLAlchemyScamRepository(session)
+    row = await repo.shared_entry(shared_id)
+    if row is None:
+        raise _not_found("Entry")
+    row.status = payload.status
+    row.reviewed_by = str(admin.user_id)
+    row.reviewed_at = datetime.utcnow()
+    await session.commit()
+    match = next(((r, n, f, last) for r, n, f, last in await repo.shared_list(statuses=(row.status,))
+                  if r.id == row.id), (row, 0, None, None))
+    return _entry(*match, await repo.my_shared_ids(str(admin.user_id)))
+
+
+@public_router.get("/scam-list")
+async def public_scam_list(session: SessionDep) -> list[PublicEntry]:
+    """The public page: approved entries only, with no account information. No sign-in needed."""
+    rows = await SQLAlchemyScamRepository(session).shared_list(statuses=("approved",))
+    return [PublicEntry(kind=Kind(r.kind), display=ent.display(Kind(r.kind), r.value), accounts=n,
+                        first_shared=first, last_shared=last) for r, n, first, last in rows if n > 0]

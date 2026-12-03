@@ -178,3 +178,27 @@ def people_search_allowed(kind: Kind, role: Role) -> str | None:
         return ("Not on the caller ID: scam calls usually fake it, so the owner it names is most likely "
                 "someone else. Use a callback number the caller gave you instead.")
     return None
+
+
+SHAREABLE = {Kind.PHONE, Kind.WEBSITE, Kind.EMAIL}
+
+
+def share_allowed(kind: Kind, role: Role) -> str | None:
+    """Why an item may not go on the shared scam list, or None when it may.
+
+    Only things the scammer controls and gave out on purpose: a callback or mentioned number, a
+    website, an email address. Never the caller ID (usually someone else's number), and never
+    names, companies (usually the real company being impersonated) or payment text (free text
+    that can hold a real person's name). Reverse-phone results are never shared: they are
+    lookups, not items.
+    """
+    if kind not in SHAREABLE:
+        return {
+            Kind.PERSON: "Names are not shared: the name a scammer gives is fake or belongs to someone else.",
+            Kind.COMPANY: "Company names are not shared: scammers borrow real companies' names.",
+            Kind.PAYMENT: "Payment methods are not shared: the text can contain a real person's name. "
+                          "Report them to the payment company and IC3.",
+        }[kind]
+    if kind is Kind.PHONE and role is Role.CALLER_ID:
+        return "Caller IDs are not shared: they are usually faked and belong to someone else."
+    return None

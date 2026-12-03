@@ -31,6 +31,7 @@ from agent_system.adapters.inbound.api.routes import (
     plans_router,
     recipes_router,
     research_router,
+    scam_public_router,
     scamcalls_router,
     tools_router,
 )
@@ -194,6 +195,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(recipes_router, prefix="/api/v1")
     app.include_router(research_router, prefix="/api/v1")
     app.include_router(scamcalls_router, prefix="/api/v1")
+    app.include_router(scam_public_router, prefix="/api/v1")
     app.include_router(tools_router, prefix="/api/v1")
     
     @app.get("/health/research")

@@ -10,12 +10,17 @@ stored, only its transcript.
 `scam_people_search_log` is append-only and outlives the call it was about: deleting a call
 removes its items and lookups but not the record that a reverse-phone lookup was run. It is
 also how the daily cap is counted.
+
+The shared scam list is the one thing in this mode that crosses accounts. `scam_shared` holds
+one row per (kind, value) with a review status; `scam_shares` records which account shared it
+from which of their items, one share per account per value, so the count shown is a count of
+accounts, not of clicks. A value an admin hid stays hidden when it is shared again.
 """
 
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.sqlite import JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -82,3 +87,27 @@ class ScamPeopleSearchLogModel(Base):
     provider: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class ScamSharedModel(Base):
+    __tablename__ = "scam_shared"
+    __table_args__ = (UniqueConstraint("kind", "value", name="uq_scam_shared_value"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))       # phone | website | email
+    value: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(20), default="pending")   # pending | approved | hidden
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ScamShareModel(Base):
+    __tablename__ = "scam_shares"
+    __table_args__ = (UniqueConstraint("shared_id", "user_id", name="uq_scam_share_account"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    shared_id: Mapped[str] = mapped_column(String(36), ForeignKey("scam_shared.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    item_id: Mapped[str] = mapped_column(String(36), ForeignKey("scam_items.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

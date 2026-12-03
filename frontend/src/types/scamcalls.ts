@@ -31,6 +31,9 @@ export interface ScamItem {
   lookups: ScamLookup[];
   can_look_up: boolean;
   people_search_blocked: string | null;
+  share_blocked: string | null;
+  shared_by_me: boolean;
+  on_list: { accounts: number; status: SharedStatus } | null;
 }
 
 export interface ScamReport {
@@ -100,4 +103,26 @@ export interface ScamCallPatch {
   asked_for?: string | null;
   call_type?: CallType;
   money_lost?: string | null;
+}
+
+export type SharedStatus = 'pending' | 'approved' | 'hidden';
+
+export interface SharedEntry {
+  id: string;
+  kind: ItemKind;
+  value: string;
+  display: string;
+  accounts: number;
+  first_shared: string | null;
+  last_shared: string | null;
+  status: SharedStatus;
+  shared_by_me: boolean;
+}
+
+export interface PublicEntry {
+  kind: ItemKind;
+  display: string;
+  accounts: number;
+  first_shared: string | null;
+  last_shared: string | null;
 }

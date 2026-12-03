@@ -56,6 +56,8 @@ import type {
   ScamCallPatch,
   ScamCallSummary,
   ScamStatus,
+  SharedEntry,
+  SharedStatus,
 } from '../types/scamcalls';
 import { useAuthStore } from '../stores/authStore';
 
@@ -624,6 +626,11 @@ export const api = {
     fetchApi<ScamCallDetail>(`/scamcalls/items/${itemId}/people-search`, {
       method: 'POST', body: JSON.stringify({ acknowledge_spoofing: true }),
     }),
+  shareScamItem: (itemId: string, share: boolean): Promise<ScamCallDetail> =>
+    fetchApi<ScamCallDetail>(`/scamcalls/items/${itemId}/share`, { method: share ? 'PUT' : 'DELETE' }),
+  scamSharedList: (): Promise<SharedEntry[]> => fetchApi<SharedEntry[]>('/scamcalls/shared'),
+  reviewScamShared: (id: string, status: SharedStatus): Promise<SharedEntry> =>
+    fetchApi<SharedEntry>(`/scamcalls/shared/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
   setScamLookupInReport: (lookupId: string, inReport: boolean): Promise<ScamCallDetail> =>
     fetchApi<ScamCallDetail>(`/scamcalls/lookups/${lookupId}/in-report`, {
       method: 'PUT', body: JSON.stringify({ in_report: inReport }),

@@ -75,6 +75,8 @@ from agent_system.adapters.outbound.persistence.scam_models import (
     ScamItemModel,
     ScamLookupModel,
     ScamPeopleSearchLogModel,
+    ScamSharedModel,
+    ScamShareModel,
 )
 from agent_system.adapters.outbound.persistence.scam_repository import (
     SQLAlchemyScamRepository,
@@ -113,6 +115,8 @@ __all__ = [
     "ScamItemModel",
     "ScamLookupModel",
     "ScamPeopleSearchLogModel",
+    "ScamSharedModel",
+    "ScamShareModel",
     "ChatImageModel",
     # Mappers
     "UserMapper",

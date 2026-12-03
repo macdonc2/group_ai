@@ -1,4 +1,4 @@
-import { PhoneIncoming, Plus } from 'lucide-react';
+import { ListChecks, PhoneIncoming, Plus } from 'lucide-react';
 import { useScamStore } from '../../stores/scamStore';
 
 interface ScamCallListProps {
@@ -10,6 +10,8 @@ export function ScamCallList({ onSelect }: ScamCallListProps) {
   const calls = useScamStore((s) => s.calls);
   const openId = useScamStore((s) => s.openId);
   const open = useScamStore((s) => s.open);
+  const openList = useScamStore((s) => s.openList);
+  const showList = useScamStore((s) => s.showList);
 
   return (
     <div className="flex flex-col h-full">
@@ -17,6 +19,11 @@ export function ScamCallList({ onSelect }: ScamCallListProps) {
         <button type="button" onClick={() => { void open(null); onSelect?.(); }}
           className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 text-sm font-medium">
           <Plus size={16} /> Log a call
+        </button>
+        <button type="button" onClick={() => { void openList(); onSelect?.(); }} aria-current={showList}
+          className={`w-full inline-flex items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm ${
+            showList ? 'border-blue-600 text-blue-600 dark:text-blue-400' : 'border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+          <ListChecks size={16} /> Shared scam list
         </button>
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {calls.length === 0 ? 'Calls you log show up here.' : `${calls.length} ${calls.length === 1 ? 'call' : 'calls'} logged`}

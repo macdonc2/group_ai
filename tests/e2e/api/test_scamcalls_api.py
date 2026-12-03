@@ -252,3 +252,85 @@ def test_edit_and_delete(world):
     second_caller = world.client.post(f"{API}/scamcalls/calls/{call['id']}/items", headers=world.alice,
                                       json={"kind": "phone", "value": "281 555 0100", "role": "caller_id"})
     assert second_caller.status_code == 422
+
+
+def _mallory_call(world) -> dict:
+    r = world.client.post(f"{API}/scamcalls/calls", headers=world.mallory, json={
+        "entered_by": "form", "caller_id": "(281) 555-0100", "callback_numbers": ["888-555-0199"], "extract": False})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_share_rules(world):
+    call = _paste(world)
+    for kind, role in (("phone", "caller_id"), ("company", None), ("payment", None)):
+        item = _item(call, kind, role) if kind != "payment" else None
+        if item is None:
+            continue
+        assert item["share_blocked"]
+        r = world.client.put(f"{API}/scamcalls/items/{item['id']}/share", headers=world.alice)
+        assert r.status_code == 403
+    assert world.client.get(f"{API}/scamcalls/shared", headers=world.alice).json() == []
+    # Someone else's item cannot be shared or withdrawn.
+    callback = _item(call, "phone", "callback")
+    assert world.client.put(f"{API}/scamcalls/items/{callback['id']}/share", headers=world.mallory).status_code == 404
+
+
+def test_shared_list_counts_accounts_and_flags_repeat_reports(world):
+    call = _paste(world)
+    callback = _item(call, "phone", "callback")
+    r = world.client.put(f"{API}/scamcalls/items/{callback['id']}/share", headers=world.alice)
+    assert r.status_code == 200, r.text
+    mine = _item(r.json(), "phone", "callback")
+    assert mine["shared_by_me"] is True
+    assert mine["on_list"] == {"accounts": 1, "status": "pending"}
+    # Sharing twice does not count twice.
+    world.client.put(f"{API}/scamcalls/items/{callback['id']}/share", headers=world.alice)
+
+    # Mallory logs the same callback number: her call shows it is already on the list.
+    theirs = _mallory_call(world)
+    seen = _item(theirs, "phone", "callback")
+    assert seen["on_list"] == {"accounts": 1, "status": "pending"}
+    assert seen["shared_by_me"] is False
+    world.client.put(f"{API}/scamcalls/items/{seen['id']}/share", headers=world.mallory)
+
+    listed = world.client.get(f"{API}/scamcalls/shared", headers=world.mallory).json()
+    assert [(e["value"], e["accounts"], e["status"], e["shared_by_me"]) for e in listed] == [
+        ("+18885550199", 2, "pending", True)]
+    # Pending entries are not public.
+    assert world.client.get(f"{API}/public/scam-list").json() == []
+
+    # Withdrawing lowers the count; the last withdrawal removes the entry.
+    world.client.delete(f"{API}/scamcalls/items/{seen['id']}/share", headers=world.mallory)
+    assert world.client.get(f"{API}/scamcalls/shared", headers=world.alice).json()[0]["accounts"] == 1
+    world.client.delete(f"{API}/scamcalls/calls/{call['id']}", headers=world.alice)     # deleting the call withdraws
+    assert world.client.get(f"{API}/scamcalls/shared", headers=world.alice).json() == []
+
+
+def test_review_and_public_page(world):
+    call = _paste(world)
+    site = _item(call, "website")
+    world.client.put(f"{API}/scamcalls/items/{site['id']}/share", headers=world.alice)
+    entry = world.client.get(f"{API}/scamcalls/shared", headers=world.alice).json()[0]
+
+    # Only an admin reviews. Alice bootstrapped the app, so she is the admin; Mallory is not.
+    assert world.client.put(f"{API}/scamcalls/shared/{entry['id']}/status", headers=world.mallory,
+                            json={"status": "approved"}).status_code == 403
+    r = world.client.put(f"{API}/scamcalls/shared/{entry['id']}/status", headers=world.alice, json={"status": "approved"})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "approved"
+
+    public = world.client.get(f"{API}/public/scam-list")             # no sign-in
+    assert public.status_code == 200
+    assert public.json()[0]["display"] == "ssa-verify-help.com"
+    assert public.json()[0]["accounts"] == 1
+    assert set(public.json()[0]) == {"kind", "display", "accounts", "first_shared", "last_shared"}
+
+    # Hidden: gone from the public page and from non-admins, and sharing it again does not bring it back.
+    world.client.put(f"{API}/scamcalls/shared/{entry['id']}/status", headers=world.alice, json={"status": "hidden"})
+    assert world.client.get(f"{API}/public/scam-list").json() == []
+    assert world.client.get(f"{API}/scamcalls/shared", headers=world.mallory).json() == []
+    world.client.delete(f"{API}/scamcalls/items/{site['id']}/share", headers=world.alice)
+    world.client.put(f"{API}/scamcalls/items/{site['id']}/share", headers=world.alice)
+    admin_view = world.client.get(f"{API}/scamcalls/shared", headers=world.alice).json()
+    assert [(e["value"], e["status"]) for e in admin_view] == [("ssa-verify-help.com", "hidden")]

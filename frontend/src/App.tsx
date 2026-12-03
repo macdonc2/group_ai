@@ -3,8 +3,16 @@ import { AppLayout } from './components/layout';
 import { LoginPage } from './components/auth';
 import { useAuthStore } from './stores/authStore';
 import { Loader2 } from 'lucide-react';
+import { PublicScamList } from './components/scamcalls';
+
+// The one page anyone can open without signing in: the approved scam list.
+const PUBLIC_SCAM_LIST = window.location.pathname.replace(/\/+$/, '') === '/scam-list';
 
 function App() {
+  return PUBLIC_SCAM_LIST ? <PublicScamList /> : <SignedInApp />;
+}
+
+function SignedInApp() {
   const { isAuthenticated, checkAuth } = useAuthStore();
   const [isChecking, setIsChecking] = useState(true);
 
