@@ -2,15 +2,55 @@
 
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 
-from agent_system.adapters.outbound.persistence.eval_models import TurnTraceModel
-from agent_system.application.services.alerts import TurnStat
+from agent_system.adapters.outbound.persistence.eval_models import TurnCheckModel, TurnTraceModel
+from agent_system.application.services.alerts import CheckStat, TurnStat
 
 logger = logging.getLogger(__name__)
+
+
+# (trace, earlier turns of the conversation) -> (flags, counts). Set once at startup to
+# `evals.turn_checks.check_turn`; this layer may not import from `evals`, so it is handed in.
+# With none set (tests, scripts) turns are saved unchecked.
+TurnChecker = Callable[[dict[str, Any], list[dict[str, Any]]], tuple[list[str], dict[str, int]]]
+_turn_checker: TurnChecker | None = None
+EARLIER_TURNS = 20   # how much of the conversation a check is shown
+
+
+def set_turn_checker(checker: TurnChecker | None) -> None:
+    global _turn_checker
+    _turn_checker = checker
+
+
+def _as_turn(user_input: str | None, trace: dict[str, Any] | None) -> dict[str, Any]:
+    trace = trace or {}
+    return {"user": trace.get("user_input") or user_input, "response": trace.get("response"), "trace": trace}
+
+
+async def _check_saved_turn(session: Any, row: TurnTraceModel, data: dict[str, Any]) -> None:
+    """Run the turn checks on a trace just added to `session` and store what they found.
+    Never raises: a check must not cost a turn or its trace."""
+    if _turn_checker is None:
+        return
+    try:
+        earlier = (await session.execute(
+            select(TurnTraceModel.user_input, TurnTraceModel.trace)
+            .where(TurnTraceModel.conversation_id == row.conversation_id, TurnTraceModel.user_id == row.user_id,
+                   TurnTraceModel.source == row.source, TurnTraceModel.id != row.id)
+            .order_by(TurnTraceModel.created_at.desc()).limit(EARLIER_TURNS)
+        )).all()
+        flags, stats = _turn_checker(data, [_as_turn(u, t) for u, t in reversed(earlier)])
+        async with session.begin_nested():
+            session.add(TurnCheckModel(trace_id=row.id, user_id=row.user_id, flags=flags, stats=stats))
+        if flags:
+            logger.info("Turn flagged: %s", ",".join(flags), extra={"event": "turn_flagged", "flags": flags, "source": row.source})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Turn check failed: %s", type(exc).__name__, extra={"event": "turn_check_failed"})
 
 
 def trace_token_count(trace: Any) -> int:
@@ -72,11 +112,14 @@ async def save_turn_trace(
         if session is not None:
             async with session.begin_nested():  # a savepoint, so a bad row can't poison the turn
                 session.add(row)
+            await _check_saved_turn(session, row, data)
             return row.id
         if database is None:
             raise RuntimeError("save_turn_trace needs a session or a database")
         async with database.session() as own:
             own.add(row)
+            await own.flush()
+            await _check_saved_turn(own, row, data)
             await own.commit()
         return row.id
     except Exception as exc:  # noqa: BLE001
@@ -152,3 +195,49 @@ async def load_turn_stats(session: Any, window_minutes: int, now: datetime | Non
         .where(TurnTraceModel.created_at >= now - timedelta(hours=24))
     )).scalar_one()
     return turns, float(spend_day or 0.0)
+
+
+async def load_check_stats(session: Any, window_hours: int, now: datetime | None = None) -> list[CheckStat]:
+    """What the quality alerts need from `turn_checks`: one record per checked turn in the window."""
+    now = now or datetime.utcnow()
+    rows = (await session.execute(
+        select(TurnCheckModel.flags, TurnCheckModel.stats)
+        .where(TurnCheckModel.created_at >= now - timedelta(hours=window_hours))
+        .order_by(TurnCheckModel.created_at.desc()).limit(2000)
+    )).all()
+    return [CheckStat(flags=tuple(flags or ()), tool_calls=int((stats or {}).get("tool_calls") or 0),
+                      tool_failures=int((stats or {}).get("tool_failures") or 0),
+                      searches=int((stats or {}).get("searches") or 0),
+                      searches_empty=int((stats or {}).get("searches_empty") or 0))
+            for flags, stats in rows]
+
+
+async def backfill_turn_checks(database: Any, since_days: int = 30, limit: int = 5000) -> int:
+    """Check the stored turns that have no `turn_checks` row yet (those saved before the checks
+    existed, or while one failed). Rows keep their turn's timestamp, so old flags do not look
+    new to the alerts. Never raises; returns how many turns were checked."""
+    if _turn_checker is None:
+        return 0
+    try:
+        async with database.session() as session:
+            since = datetime.utcnow() - timedelta(days=since_days)
+            done = set((await session.execute(
+                select(TurnCheckModel.trace_id).where(TurnCheckModel.created_at >= since))).scalars())
+            rows = (await session.execute(
+                select(TurnTraceModel).where(TurnTraceModel.created_at >= since)
+                .order_by(TurnTraceModel.created_at).limit(limit))).scalars()
+            earlier: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+            added = 0
+            for row in rows:
+                seen = earlier.setdefault((row.user_id, row.source, row.conversation_id), [])
+                if row.id not in done:
+                    flags, stats = _turn_checker(row.trace or {}, seen[-EARLIER_TURNS:])
+                    session.add(TurnCheckModel(trace_id=row.id, user_id=row.user_id, flags=flags, stats=stats,
+                                               created_at=row.created_at))
+                    added += 1
+                seen.append(_as_turn(row.user_input, row.trace))
+            await session.commit()
+            return added
+    except Exception as exc:  # noqa: BLE001 - e.g. a second replica wrote the same rows first
+        logger.warning("Turn check backfill failed: %s", type(exc).__name__, extra={"event": "turn_check_backfill_failed"})
+        return 0

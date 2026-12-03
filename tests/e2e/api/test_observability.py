@@ -215,7 +215,8 @@ def test_alerts_endpoint_is_quiet_when_healthy_and_names_the_problem_when_not(ap
     client, logs = app_and_logs
     quiet = client.get("/health/alerts")
     assert quiet.status_code == 200
-    assert quiet.json() == {"status": "ok", "window_minutes": 60, "had_traffic": False, "alerts": []}
+    assert quiet.json() == {"status": "ok", "window_minutes": 60, "quality_window_hours": 24, "had_traffic": False,
+                            "alerts": []}
 
     # Two turns in the last hour that used no model tokens, and an old one that must not count.
     _add_turns(client, [(0, None, None, 5), (0, None, None, 10), (9000, 0.05, None, 15), (0, None, None, 600)])

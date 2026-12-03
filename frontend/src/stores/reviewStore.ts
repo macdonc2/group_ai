@@ -27,7 +27,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export const useReviewStore = create<ReviewState>()((set, get) => ({
   show: 'unreviewed',
-  order: 'random',
+  order: 'flagged', // what a code check flagged first, then a shuffle of the rest
   source: '',
   mode: '',
   sinceDays: 30,

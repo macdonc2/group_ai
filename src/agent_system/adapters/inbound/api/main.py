@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import asyncio
 import logging
 import os
 import sys
@@ -106,8 +107,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Deep Research runs in-process; anything mid-flight at the last
         # shutdown is gone, so say so on those rows and start a fresh runner.
         await mark_interrupted_on_startup(db)
-        from agent_system.adapters.outbound.persistence.trace_repository import mark_orphaned_eval_runs
+        from agent_system.adapters.outbound.persistence.trace_repository import (
+            backfill_turn_checks,
+            mark_orphaned_eval_runs,
+            set_turn_checker,
+        )
+        from agent_system.evals.turn_checks import check_turn
+
         await mark_orphaned_eval_runs(db)
+        # Every saved turn is checked in code from here on; turns stored before that are
+        # checked once, off the startup path.
+        set_turn_checker(check_turn)
+        app.state.turn_check_backfill = asyncio.create_task(backfill_turn_checks(db))
         set_runner(ResearchRunner(db, ResearchSettings(
             strong_model=settings.default_model,
             fast_model=settings.fallback_model,
@@ -245,7 +256,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     
     @app.get("/health/alerts")
     async def alerts() -> dict[str, Any]:
-        """Is the agent itself in trouble? Judged from the last hour of stored chat turns.
+        """Is the agent itself in trouble? Judged from the last hour of stored chat turns, plus
+        the last day of per-turn checks (empty searches, failing tools, flagged searches).
 
         Readiness cannot see chats failing, an empty model account or runaway spend, because
         the API still answers 200 through all of them. This always returns 200 with a status,
@@ -257,8 +269,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         import time
 
-        from agent_system.adapters.outbound.persistence.trace_repository import load_turn_stats
-        from agent_system.application.services.alerts import Thresholds, evaluate
+        from agent_system.adapters.outbound.persistence.trace_repository import load_check_stats, load_turn_stats
+        from agent_system.application.services.alerts import QualityThresholds, Thresholds, evaluate, evaluate_quality
 
         cached = getattr(app.state, "alerts_cache", None)
         if cached and time.monotonic() - cached[0] < 60:
@@ -267,10 +279,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         thresholds = Thresholds(failed_turns_min=s.alert_failed_turns_min, failed_share=s.alert_failed_share,
                                 p95_ms=s.alert_p95_ms, spend_hour_usd=s.alert_spend_hour_usd,
                                 spend_day_usd=s.alert_spend_day_usd)
+        quality = QualityThresholds()
         try:
             async with get_database().session() as session:
                 stats, spend_day = await load_turn_stats(session, thresholds.window_minutes)
-            found, turns = evaluate(stats, spend_day, thresholds), len(stats)
+                checks = await load_check_stats(session, quality.window_hours)
+            found, turns = evaluate(stats, spend_day, thresholds) + evaluate_quality(checks, quality), len(stats)
         except Exception as exc:  # noqa: BLE001 - the check itself failing is an alert, not a 500
             logger.warning("Alert check failed: %s", type(exc).__name__, extra={"event": "alert_check_failed"})
             return {"status": "alerting", "window_minutes": thresholds.window_minutes,
@@ -278,7 +292,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for alert in found:
             logger.warning("Alert firing: %s", alert.code, extra={"event": "alert_firing", "alert": alert.code, **alert.detail})
         body = {"status": "alerting" if found else "ok", "window_minutes": thresholds.window_minutes,
-                "had_traffic": turns > 0, "alerts": [{"code": a.code, "summary": a.summary} for a in found]}
+                "quality_window_hours": quality.window_hours, "had_traffic": turns > 0, "alerts": [{"code": a.code, "summary": a.summary} for a in found]}
         app.state.alerts_cache = (time.monotonic(), body)
         return body
 

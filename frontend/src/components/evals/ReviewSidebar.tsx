@@ -3,6 +3,14 @@ import { cn, formatTimestamp } from '../../lib/utils';
 import { useReviewStore } from '../../stores/reviewStore';
 import type { ReviewOrder, ReviewShow } from '../../types';
 
+// What the per-turn code checks store on a turn (evals/turn_checks.py). A flag is a reason to read, not a verdict.
+const FLAG_LABEL: Record<string, string> = { tool_failed: 'tool failed', search_empty: 'empty search', search_ungrounded: 'search flagged' };
+const FLAG_HELP: Record<string, string> = {
+  tool_failed: 'A tool call reported failure',
+  search_empty: 'A web search came back with no results',
+  search_ungrounded: 'A search query carried a number the model was not given',
+};
+
 const select = 'rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1';
 
 /** The queue of the person's own conversations to read, with filters. */
@@ -40,6 +48,7 @@ export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
           <label className="flex flex-col gap-0.5">
             <span className="text-slate-500">Order</span>
             <select value={order} onChange={(e) => setFilter({ order: e.target.value as ReviewOrder })} className={select}>
+              <option value="flagged">Flagged first</option>
               <option value="random">Shuffled</option>
               <option value="recent">Newest first</option>
             </select>
@@ -84,7 +93,10 @@ export function ReviewSidebar({ onSelect }: { onSelect?: () => void }) {
                 {item.kind === 'conversation' && <span>· {item.turns} {item.turns === 1 ? 'turn' : 'turns'}</span>}
                 {item.error && <span className={cn('inline-flex items-center gap-0.5', !active && 'text-red-600 dark:text-red-400')}><AlertTriangle size={11} /> {item.error}</span>}
                 {item.tools > 0 && <span>· {item.tools} {item.tools === 1 ? 'tool' : 'tools'}</span>}
-                {!!item.auto_flags && <span className={cn(!active && 'text-amber-700 dark:text-amber-300')} title="A search query carried a number the model was not given">· search flagged</span>}
+                {!!item.auto_flags && !item.flags?.includes('search_ungrounded') && <span className={cn(!active && 'text-amber-700 dark:text-amber-300')} title="A search query carried a number the model was not given">· search flagged</span>}
+                {(item.flags ?? []).filter((f) => f !== 'turn_error').map((f) => (
+                  <span key={f} className={cn(!active && 'text-amber-700 dark:text-amber-300')} title={FLAG_HELP[f] ?? f}>· {FLAG_LABEL[f] ?? f}</span>
+                ))}
                 {item.last_at && <span className="ml-auto">{formatTimestamp(new Date(item.last_at + 'Z'))}</span>}
               </div>
               {review && review.failure_modes.length > 0 && (

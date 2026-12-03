@@ -2,7 +2,13 @@
 
 import pytest
 
-from agent_system.application.services.alerts import Thresholds, TurnStat, evaluate
+from agent_system.application.services.alerts import (
+    CheckStat,
+    Thresholds,
+    TurnStat,
+    evaluate,
+    evaluate_quality,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -91,3 +97,52 @@ def test_one_refused_turn_is_enough_and_is_not_reported_twice():
 def test_a_rate_limit_or_provider_outage_still_needs_a_pattern():
     assert codes([refused("rate_limited", 4000), ok(), ok()]) == []
     assert codes([refused("provider_down", 4000)] * 3 + [ok()]) == ["turn_failures"]
+
+
+# --- answering, but badly: the per-turn checks over a day --------------------
+
+
+def checked(searches: int = 0, empty: int = 0, calls: int | None = None, failures: int = 0, *flags: str) -> CheckStat:
+    return CheckStat(flags=flags, tool_calls=searches if calls is None else calls, tool_failures=failures,
+                     searches=searches, searches_empty=empty)
+
+
+def quality_codes(checks: list[CheckStat]) -> list[str]:
+    return [a.code for a in evaluate_quality(checks)]
+
+
+def test_a_quiet_or_healthy_day_raises_no_quality_alert():
+    assert quality_codes([]) == []
+    assert quality_codes([checked(2), checked(3), checked(0, calls=4)]) == []
+
+
+def test_the_empty_searches_seen_in_production_alert():
+    """One day's conversations held 20 web searches and 7 came back empty. Nothing fired,
+    because every one of those turns finished without an error."""
+    day = [checked(4, 2), checked(6, 3), checked(5, 1), checked(5, 1)]
+    assert quality_codes(day) == ["search_empty"]
+
+
+def test_a_few_empty_searches_are_not_a_pattern():
+    assert quality_codes([checked(2, 2)]) == []                    # all empty, but only two searches
+    assert quality_codes([checked(10, 2), checked(10, 0)]) == []   # plenty of searches, one in ten empty
+
+
+def test_failing_tools_alert_on_count_and_share():
+    assert quality_codes([checked(calls=10, failures=3)]) == ["tool_failures"]
+    assert quality_codes([checked(calls=10, failures=2)]) == []
+    assert quality_codes([checked(calls=40, failures=3)]) == []
+
+
+def test_the_same_check_flag_on_several_turns_alerts():
+    flagged = checked(1, 0, None, 0, "search_ungrounded")
+    assert quality_codes([flagged, flagged, checked(1)]) == []
+    assert quality_codes([flagged, flagged, flagged, checked(1)]) == ["search_ungrounded"]
+
+
+def test_quality_summaries_carry_no_numbers():
+    flagged = checked(5, 5, 10, 5, "search_ungrounded")
+    alerts = evaluate_quality([flagged] * 3)
+    assert len(alerts) == 3
+    for alert in alerts:
+        assert not any(ch.isdigit() for ch in alert.summary), alert.summary
