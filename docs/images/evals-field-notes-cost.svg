@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 372" width="780" height="372" color="#14212b"><title>Line chart of monthly cost against chat turns per day. The hosted model starts at zero and reaches about 980 dollars a month at 200 turns a day. A dedicated GPU is flat between 365 and 730 dollars. The lines cross at about 75 and 150 turns a day. Current use is 4 turns a day, about 20 dollars.</title><style>text{font-family:system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif}.c text{fill:#55646f;font-size:12px}.c text.lab{fill:#14212b}</style><rect width="780" height="372" fill="#ffffff"/><g class="c">
+        <g stroke="#e3e8eb" stroke-width="1">
+          <line x1="56" y1="245" x2="610" y2="245"/><line x1="56" y1="170" x2="610" y2="170"/><line x1="56" y1="95" x2="610" y2="95"/><line x1="56" y1="20" x2="610" y2="20"/>
+        </g>
+        <line x1="56" y1="320" x2="610" y2="320" stroke="#8a98a2" stroke-width="1"/>
+        <g text-anchor="end"><text x="48" y="324">$0</text><text x="48" y="249">$250</text><text x="48" y="174">$500</text><text x="48" y="99">$750</text><text x="48" y="24">$1,000</text></g>
+        <g text-anchor="middle"><text x="56" y="340">0</text><text x="194.5" y="340">50</text><text x="333" y="340">100</text><text x="471.5" y="340">150</text><text x="610" y="340">200</text><text x="333" y="362">Chat turns per day</text></g>
+        <rect x="56" y="101" width="554" height="109.5" fill="#f47230" opacity="0.1"/>
+        <g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="56" y1="101" x2="610" y2="101" stroke="#f47230"/>
+          <line x1="56" y1="210.5" x2="610" y2="210.5" stroke="#f47230"/>
+          <line x1="56" y1="320" x2="610" y2="316.4" stroke="#00b894"/>
+          <line x1="56" y1="320" x2="610" y2="26.6" stroke="#257de0"/>
+        </g>
+        <g stroke="#ffffff" stroke-width="2">
+          <circle cx="262.7" cy="210.5" r="5" fill="#257de0"/>
+          <circle cx="469.5" cy="101" r="5" fill="#257de0"/>
+          <circle cx="67.1" cy="314.1" r="5" fill="#257de0"/>
+        </g>
+        <line x1="74" y1="312" x2="122" y2="300" stroke="#8a98a2" stroke-width="1"/>
+        <text class="lab" x="126" y="303">Now: 4 a day, about $20</text>
+        <text class="lab" x="272" y="230">Break-even at 75 a day</text>
+        <text class="lab" x="459" y="88" text-anchor="end">Break-even at 150 a day</text>
+        <text class="lab" x="618" y="31">Hosted, $978</text>
+        <text class="lab" x="618" y="105">GPU at $1.00/hr, $730</text>
+        <text class="lab" x="618" y="214.5">GPU at $0.50/hr, $365</text>
+        <text class="lab" x="618" y="312">Per-token 8B, $12</text>
+        
+        
+      </g></svg>
