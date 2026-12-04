@@ -99,6 +99,15 @@ async def test_a_saved_turn_is_checked_and_the_result_stored(async_session, chec
 
 
 @pytest.mark.unit
+async def test_a_saved_turn_records_the_build_that_made_it(async_session, monkeypatch):
+    monkeypatch.setenv("GIT_SHA", "abc1234")
+    trace_id = await save_turn_trace(_Saved("Find tacos", _search("tacos near me")),
+                                     user_id="u", conversation_id="c", session=async_session)
+    row = await async_session.get(TurnTraceModel, trace_id)
+    assert row.trace["build"]["git_sha"] == "abc1234"
+    assert len(row.trace["build"]["tools"]) == 12     # the digest of every tool's wording
+
+
 async def test_the_check_sees_the_earlier_turns_of_the_same_conversation(async_session, checker):
     await save_turn_trace(_Saved("My apple weighs 149 grams."), user_id="u", conversation_id="c", session=async_session)
     grounded = await save_turn_trace(_Saved("Calories in it?", _search("apple 149 grams calories")),

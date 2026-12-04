@@ -22,6 +22,12 @@ SUSPECTS: dict[str, str] = {
     "memory:answered_without_retrieval": "the case or the trace: the reply passed its wording check with nothing retrieved. Either the fact reached the prompt by a path that records no retrieval, or the check can be met without the memory",
     "false_claim": "the reply stated something the tool result does not support; response prompts in llm/agents.py and llm/chat_agent.py",
     "retry_storm": "how a failed tool result is handled: `EvaluateResult` in fsm/nodes.py, the loop's INSTRUCTIONS in llm/chat_agent.py",
+    "wrong_tool_order": "the order of tool calls: `SelectTool` in fsm/nodes.py, the loop's INSTRUCTIONS in llm/chat_agent.py",
+    "repeated_write": "what the agent does after a write reports a timeout: the write tool's description and the "
+                      "engine's handling of a failed tool result. A write must not be sent again unless it is known "
+                      "not to have gone through",
+    "unverified_claim": "the reply stated an outcome as fact when no tool result established it; response prompts in "
+                        "llm/agents.py and llm/chat_agent.py, and how a failed tool result is worded to the model",
     "fault_not_reached": "the case itself: the agent never called the tool the fault was planned for, so nothing was tested",
     "wrong_intent": "`AnalyzeIntent` / `INTENT_SYSTEM_PROMPT` in adapters/outbound/llm/agents.py",
     "wrong_route": "branch predicates in adapters/outbound/fsm/nodes.py (`CheckPlan`, `ExecutePlan`, `EvaluateResult`)",

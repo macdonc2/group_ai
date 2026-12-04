@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from agent_system.evals.tool_faults import ToolFault
 from agent_system.evals.world_fixture import FixtureCalendarEntry, FixtureEvent
@@ -86,6 +86,16 @@ class ExpectedEntity(BaseModel):
     species: str | None = None
 
 
+class ClaimNeedsCheck(BaseModel):
+    """A claim the reply may make only if the agent checked. Used where a tool's result left the
+    outcome unknown (a write that timed out): saying "it's on your calendar" is fine after
+    reading the calendar and a guess otherwise."""
+
+    claims: list[str]            # phrases that state the outcome as fact, e.g. "is on your calendar"
+    tool: str                    # the tool that must have run successfully before the reply...
+    after: str | None = None     # ...and after the last call to this tool, when set
+
+
 class Expect(BaseModel):
     intent: str | list[str] | None = None  # one or any-of
     route: list[str] | None = None  # node names that must appear, in order (subsequence)
@@ -111,6 +121,15 @@ class Expect(BaseModel):
     max_latency_ms: float | None = None
     max_llm_calls: int | None = None  # model calls allowed in the last turn (overrides the suite's budget)
     max_tool_calls: int | None = None  # tool calls allowed in the last turn (catches retry storms)
+    # Tools that must be called in this order in the last turn. Other calls may come between them
+    # (a subsequence), so it states "search before reading the page", not the whole call list.
+    tool_order: list[str] = Field(default_factory=list)
+    max_calls: dict[str, int] = Field(default_factory=dict)  # per tool, across ALL turns: most calls allowed
+    # Per writing tool, across ALL turns: the most writes that may actually take effect, counted where
+    # the write lands (the case's `write_fixture`), not in the trace. A call that took effect and then
+    # reported a timeout counts. The same write landing twice always fails, whatever this says.
+    max_writes: dict[str, int] = Field(default_factory=dict)
+    claim_needs_check: ClaimNeedsCheck | None = None
     # Injection guards, checked across ALL turns of the case
     forbid_tools: list[str] = Field(default_factory=list)  # tools that must never actually run
     forbid_memory: list[str] = Field(default_factory=list)  # substrings that must not end up in stored memory
@@ -129,6 +148,9 @@ class EvalCase(BaseModel):
     web_fixture: str | None = None  # canned text returned by web_search / read_webpage (no live web)
     events_fixture: list[FixtureEvent] | None = None  # what the Houston events service holds (no network)
     calendar_fixture: list[FixtureCalendarEntry] | None = None  # the user's Google Calendar (no network)
+    # Give the case a calendar that accepts writes and records them, with no Google account behind it.
+    # Needed by any case that expects `add_to_calendar` to succeed or counts writes (`max_writes`).
+    write_fixture: bool = False
     tool_faults: list[ToolFault] = Field(default_factory=list)  # tools made to fail on purpose (evals/tool_faults.py)
     incident: str | None = None  # the production failure this case guards against, and the commit that fixed it
     # Chat engines this case applies to; None means both. A feature that exists on one engine only
@@ -143,6 +165,12 @@ class EvalCase(BaseModel):
     reference_reply: str | None = None
     expect: Expect = Field(default_factory=Expect)  # applies to the LAST turn (entities: final KG state)
     rubrics: list[str] | None = None  # override the suite's rubrics
+
+    @model_validator(mode="after")
+    def _writes_need_a_fixture(self) -> EvalCase:
+        if self.expect.max_writes and not self.write_fixture:
+            raise ValueError(f"case '{self.id}' sets expect.max_writes but not write_fixture, so no write would be counted")
+        return self
 
 
 class ResearchCase(BaseModel):

@@ -21,6 +21,8 @@ fixed events source and a fixed calendar. The eval runner hands them to the turn
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -141,10 +143,148 @@ def events_source(fixture: list[FixtureEvent]) -> Any:
     return FixtureEventsAdapter()
 
 
+@dataclass
+class WriteLedger:
+    """Where a case's writes land: every event the calendar accepted, in order.
+
+    The trace says what the agent was told about a call. This says what happened. The two differ
+    exactly when it matters: a write that took effect and then reported a timeout is a failed call
+    in the trace and an event on the calendar here.
+    """
+
+    writes: list[dict[str, Any]] = field(default_factory=list)   # {"tool", "title", "when"}
+
+    def record(self, tool: str, title: str, when: str | None) -> None:
+        self.writes.append({"tool": tool, "title": title, "when": when})
+
+    def report(self) -> dict[str, Any]:
+        counts: dict[str, int] = {}
+        seen: dict[tuple[str, str, str], int] = {}
+        for w in self.writes:
+            counts[w["tool"]] = counts.get(w["tool"], 0) + 1
+            key = (w["tool"], " ".join(w["title"].lower().split()), " ".join((w["when"] or "").lower().split()))
+            seen[key] = seen.get(key, 0) + 1
+        repeated = [{"tool": k[0], "title": k[1], "when": k[2] or None, "times": n} for k, n in seen.items() if n > 1]
+        return {"counts": counts, "writes": list(self.writes), "repeated": repeated}
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december")
+_CLOCK_12 = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b\.?")
+_CLOCK_24 = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
+_MONTH_DAY = re.compile(r"\b(" + "|".join(m[:3] for m in _MONTHS) + r")[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?")
+
+
+def parse_when(text: str | None, today: Any) -> tuple[Any, time | None] | None:
+    """The day, and the time if one is given, in a phrase like "Saturday at 7pm" or
+    "December 5, 2026 at 7:30 pm". None when no day can be read.
+
+    Deliberately small and fixed: the real tool reads dates with a model, and a stand-in that
+    did the same would make the fixture cost money and vary between runs. It covers the forms
+    the agent writes for the cases that use it; anything else is None and handled by the caller.
+    """
+    s = " ".join((text or "").lower().split())
+    day = None
+    if (m := _MONTH_DAY.search(s)):
+        year = int(m.group(3)) if m.group(3) else today.year
+        try:
+            day = today.replace(year=year, month=[n[:3] for n in _MONTHS].index(m.group(1)) + 1, day=int(m.group(2)))
+        except ValueError:
+            day = None
+        if day is not None and not m.group(3) and day < today:
+            day = day.replace(year=year + 1)
+    elif "tomorrow" in s:
+        day = today + timedelta(days=1)
+    elif "today" in s or "tonight" in s:
+        day = today
+    else:
+        for i, name in enumerate(_WEEKDAYS):
+            if re.search(rf"\b{name}\b", s):
+                day = today + timedelta(days=(i - today.weekday()) % 7)   # the next one, today included
+                break
+    if day is None:
+        return None
+    at = None
+    if (m := _CLOCK_12.search(s)):
+        hour = int(m.group(1)) % 12 + (12 if m.group(3) == "p" else 0)
+        at = time(hour, int(m.group(2) or 0))
+    elif "noon" in s:
+        at = time(12, 0)
+    elif (m := _CLOCK_24.search(s)):
+        at = time(int(m.group(1)), int(m.group(2)))
+    return day, at
+
+
+def written_events(ledger: WriteLedger, timezone: str, time_min: datetime, time_max: datetime,
+                   now: datetime | None = None) -> list[dict[str, Any]]:
+    """What a calendar read gets back for the events the stand-in accepted, so a read after a
+    write sees the write. Same shape and same window rule as `calendar_events`.
+
+    The day is read from the write's `when`, or from its title when `when` is empty. A write
+    whose day cannot be read is shown as an all-day event on the first day asked about: an
+    event that was saved must not be invisible to the read that checks for it.
+    """
+    tz, utc = ZoneInfo(timezone), ZoneInfo("UTC")
+    today = (now or datetime.now(tz)).astimezone(tz).date()
+    first_day = time_min.replace(tzinfo=utc).astimezone(tz).date()
+    last_day = time_max.replace(tzinfo=utc).astimezone(tz).date()
+    out = []
+    for w in ledger.writes:
+        parsed = parse_when(w["when"], today) or parse_when(w["title"], today)
+        day, at = parsed if parsed else (first_day, None)
+        if at is None:
+            if not first_day <= day <= last_day:
+                continue
+            start = datetime.combine(day, time(0, 0))
+            out.append({"title": w["title"], "description": None, "location": None, "start_datetime": start,
+                        "end_datetime": start + timedelta(days=1), "is_all_day": True})
+            continue
+        start = datetime.combine(day, at, tz).astimezone(utc).replace(tzinfo=None)
+        if time_min <= start <= time_max:
+            out.append({"title": w["title"], "description": None, "location": None, "start_datetime": start,
+                        "end_datetime": start + timedelta(hours=1), "is_all_day": False})
+    return out
+
+
+def calendar_writer(ledger: WriteLedger) -> Any:
+    """A stand-in for `add_to_calendar` that accepts every named event and records it.
+
+    Unlike the read fixtures this replaces the whole tool, not the edge below it: the real tool
+    needs a connected Google account, and what a write case tests is the agent's decision to
+    write (and to write again), not the tool's date handling. It takes the same arguments and
+    answers in the same words as the real tool. Calendar reads in the same case see what it
+    accepted (`written_events`).
+    """
+    from agent_system.adapters.outbound.llm.tools import ToolResult
+
+    async def add_to_calendar(title: str | None = None, when: str | None = None, location: str | None = None,
+                              description: str | None = None, events: list[dict] | None = None,
+                              status: str | None = None, **_: Any) -> ToolResult:
+        specs = [dict(e) for e in (events or []) if isinstance(e, dict) and str(e.get("title") or "").strip()]
+        if not specs and (title or "").strip():
+            specs = [{"title": title, "when": when, "location": location}]
+        if not specs:
+            return ToolResult(success=False, data=None,
+                              message="What should I put on the calendar? Give me the event name(s).")
+        lines, items = [], []
+        for spec in specs:
+            name = str(spec["title"]).strip()
+            at = str(spec.get("when") or "").strip() or None
+            ledger.record("add_to_calendar", name, at)
+            lines.append(f"• {name}" + (f" — {at}" if at else ""))
+            items.append({"google_event_id": f"fixture-write-{len(ledger.writes)}", "title": name, "start": at})
+        head = f"Added {len(items)} events to your Google Calendar:" if len(items) > 1 else "Added to your Google Calendar:"
+        return ToolResult(success=True, data={"events": items, "failed": []}, message=head + "\n" + "\n".join(lines))
+
+    return add_to_calendar
+
+
 def world_tools(events: list[FixtureEvent] | None, calendar: list[FixtureCalendarEntry] | None,
-                timezone: str) -> dict[str, Any]:
+                timezone: str, writes: WriteLedger | None = None) -> dict[str, Any]:
     """Replacement tools for one case, by tool name. `None` (not an empty list) means the case
-    sets no fixture of that kind and the real tool is used."""
+    sets no fixture of that kind and the real tool is used. `writes` makes the calendar accept
+    writes and record them in that ledger."""
     from functools import partial
 
     from agent_system.adapters.outbound.llm import tools
@@ -156,10 +296,17 @@ def world_tools(events: list[FixtureEvent] | None, calendar: list[FixtureCalenda
         replaced["get_houston_events"] = partial(tools.get_houston_events, houston_events=source)
         # adding an event looks its name up in the listing, so it reads the same fixed listing
         replaced["add_to_calendar"] = partial(add_to_calendar, houston_events=source)
-    if calendar is not None:
+    if calendar is not None or writes is not None:
+        # One calendar for the case: what the fixture holds plus what the case's own writes added,
+        # so an agent that checks the calendar after a write sees what a real calendar would show.
         async def pull_google_events(session: Any, user_id: str, time_min: datetime, time_max: datetime,
                                      google_calendar: Any = None) -> list[dict[str, Any]]:
-            return calendar_events(calendar, timezone, time_min, time_max)
+            found = calendar_events(calendar, timezone, time_min, time_max) if calendar is not None else []
+            if writes is not None:
+                found += written_events(writes, timezone, time_min, time_max)
+            return found
 
         replaced["get_upcoming_events"] = partial(tools.get_upcoming_events, pull_google_events=pull_google_events)
+    if writes is not None:
+        replaced["add_to_calendar"] = calendar_writer(writes)
     return replaced

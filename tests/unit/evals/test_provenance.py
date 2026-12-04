@@ -49,6 +49,19 @@ def test_same_rulebook_is_comparable_and_a_missing_one_is_unknown() -> None:
     assert unknown["known"] is False
 
 
+def test_a_reworded_tool_is_named_but_does_not_make_runs_incomparable() -> None:
+    a = provenance.fingerprint(suite())
+    assert a["tools"]["loop/add_to_calendar"]
+    b = {**a, "tools": {**a["tools"], "loop/add_to_calendar": "different", "loop/new_tool": "x"}}
+    out = provenance.compare(a, b)
+    assert out["comparable"] is True          # the rulebook is the same; the app changed
+    assert out["changed_tools"] == ["loop/add_to_calendar", "loop/new_tool"]
+    assert "2 tools" in out["note"]
+    assert provenance.compare(a, provenance.fingerprint(suite()))["changed_tools"] == []
+    before_tools_were_recorded = {k: v for k, v in a.items() if k != "tools"}
+    assert provenance.compare(before_tools_were_recorded, a)["changed_tools"] is None   # unknown, not unchanged
+
+
 def test_only_shared_cases_are_reported_as_changed() -> None:
     a = {"cases": {"a": "1", "gone": "2"}, "scoring": "s", "rubrics": {}}
     b = {"cases": {"a": "1", "new": "3"}, "scoring": "s", "rubrics": {}}
