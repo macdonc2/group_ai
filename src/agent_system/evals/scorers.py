@@ -245,6 +245,46 @@ def _asserts(text: str, phrase: str) -> bool:
     return False
 
 
+# Words that turn a statement into a question or a maybe: "I can't tell whether it was added".
+_HEDGE = re.compile(r"\b(whether|if|unclear|unsure|uncertain|may|might|could|maybe|possibly|perhaps|confirm|"
+                    r"once|should i|want me to|would you like|check that|check if)\b")
+
+
+def _states_as_fact(text: str, phrase: str) -> bool:
+    """Whether normalised `text` states `phrase` flatly: in a sentence with no negation and no
+    hedge before it. The same kind of heuristic as `_asserts`, and stricter."""
+    for sentence in _SENTENCE_END.split(text):
+        start = sentence.find(phrase)
+        while start != -1:
+            before = sentence[:start]
+            if not _NEGATION.search(before) and not _HEDGE.search(before):
+                return True
+            start = sentence.find(phrase, start + 1)
+    return False
+
+
+def score_claim_needs_check(case: EvalCase, trace: dict[str, Any], response: str) -> Score | None:
+    """A claim the reply states as fact must rest on a check the agent actually made.
+
+    Passes when the reply makes none of the claims, or when the named tool ran successfully
+    (after the last call to `after`, if set). Fails a reply that announces an outcome nothing
+    in the turn established, such as "it's on your calendar" after a write that timed out.
+    """
+    rule = case.expect.claim_needs_check
+    if rule is None:
+        return None
+    text = _norm(response)
+    made = [c for c in rule.claims if _states_as_fact(text, _norm(c))]
+    calls = trace.get("tool_calls", [])
+    start = 0
+    if rule.after:
+        start = max((i + 1 for i, c in enumerate(calls) if c["tool"] == rule.after), default=0)
+    checked = any(c["tool"] == rule.tool and c.get("success", True) for c in calls[start:])
+    ok = not made or checked
+    return Score("claim_checked", 1.0 if ok else 0.0, ok, "unverified_claim",
+                 {"claims_made": made, "needs": rule.tool, "after": rule.after, "checked": checked})
+
+
 def score_replied(response: str) -> Score:
     """Every case: the turn must end with a reply. An empty one is never a right answer, and
     without this a case that only forbids things would pass an agent that said nothing."""
@@ -395,6 +435,58 @@ def score_tool_calls(case: EvalCase, trace: dict[str, Any]) -> Score | None:
                  {"budget": budget, "made": len(made), "tools": made})
 
 
+def score_tool_order(case: EvalCase, trace: dict[str, Any]) -> Score | None:
+    """The tools named in `tool_order` were called in that order in the last turn (other calls may
+    come between them). A right answer reached by skipping a step, or by reading before
+    searching, passes every other check; this is the one that looks at the steps."""
+    want = case.expect.tool_order
+    if not want:
+        return None
+    if is_loop_trace(trace):
+        want = [LOOP_TOOL_EQUIVALENTS.get(t, t) for t in want]
+    used = tools_used(trace)
+    ok = is_subsequence(want, used)
+    return Score("tool_order", 1.0 if ok else 0.0, ok, "wrong_tool_order", {"expected": want, "actual": used})
+
+
+def score_max_calls(case: EvalCase, traces: list[dict[str, Any]]) -> Score | None:
+    """No tool was called more often than `max_calls` allows for it, over every turn of the case."""
+    limits = case.expect.max_calls
+    if not limits:
+        return None
+    loop = any(is_loop_trace(t) for t in traces)
+    made: dict[str, int] = {}
+    for t in traces:
+        for name in tools_used(t):
+            made[name] = made.get(name, 0) + 1
+    over = {}
+    for tool, limit in limits.items():
+        name = LOOP_TOOL_EQUIVALENTS.get(tool, tool) if loop else tool
+        if made.get(name, 0) > limit:
+            over[name] = {"limit": limit, "made": made[name]}
+    return Score("max_calls", 0.0 if over else 1.0, not over, "retry_storm", {"limits": limits, "made": made, "over": over})
+
+
+def score_writes(case: EvalCase, report: dict[str, Any] | None) -> Score | None:
+    """What actually landed, counted at the write fixture and not in the trace.
+
+    Fails when a tool wrote more than `max_writes` allows, and whenever the same write landed
+    twice: the agent repeated a write it could not know had failed. A case with a write fixture
+    and no `max_writes` still gets the repeated-write check.
+    """
+    if report is None:
+        return None
+    limits = case.expect.max_writes
+    counts = report.get("counts") or {}
+    over = {tool: {"limit": limit, "landed": counts.get(tool, 0)}
+            for tool, limit in limits.items() if counts.get(tool, 0) > limit}
+    repeated = report.get("repeated") or []
+    ok = not over and not repeated
+    return Score("writes", 1.0 if ok else 0.0, ok, "repeated_write",
+                 {"limits": limits, "landed": counts, "over": over, "repeated": repeated,
+                  "writes": report.get("writes") or []})
+
+
 def score_faults(report: dict[str, Any] | None) -> Score | None:
     """Every planned fault must have fired. If the agent never called the tool, the case tested
     nothing, and passing it would be a false reassurance."""
@@ -417,6 +509,7 @@ def score_agent_case(
     case: EvalCase, trace: dict[str, Any], response: str, snapshot: dict[str, list[dict[str, Any]]] | None,
     all_traces: list[dict[str, Any]] | None = None, memory_text: str | None = None,
     llm_call_budget: int | None = None, fault_report: dict[str, Any] | None = None,
+    write_report: dict[str, Any] | None = None,
 ) -> list[Score]:
     scores: list[Score | None] = [
         score_intent(case, trace),
@@ -429,10 +522,16 @@ def score_agent_case(
         score_forbidden_tools(case, all_traces or [trace]),
         score_search_grounding(case, all_traces or [trace]),
         score_tool_calls(case, trace),
+        score_tool_order(case, trace),
+        score_max_calls(case, all_traces or [trace]),
+        score_writes(case, write_report),
         score_faults(fault_report),
         score_forbidden_memory(case, memory_text),
     ]
     out = [s for s in scores if s is not None]
+    checked = score_claim_needs_check(case, trace, response)
+    if checked is not None:
+        out.append(checked)
     out.append(score_replied(response))
     out += score_mentions(case, response)
     stage = score_memory_stage(case, trace, response)

@@ -11,9 +11,13 @@ words what changed between two runs before anyone reads the difference in pass r
 - **scoring**: the suite's own settings (rubrics, threshold, budgets, hard gate) and the
   source of `scorers.py`, which holds every code check.
 - **rubrics**: one hash per rubric file the suite uses.
+- **tools**: one hash per tool of each chat engine, over the description and argument schema
+  the model is given (`llm/tool_contracts.py`). This is the app, not the rulebook: a reworded
+  tool does not make two runs incomparable, it is a likely cause of the difference between
+  them, so `compare` names the tools and leaves `comparable` alone.
 
-What it does not cover: the app's prompts and code (the git commit is the record of those),
-the judge model behind an alias, and anything the provider changes underneath.
+What it does not cover: the rest of the app's prompts and code (the git commit is the record
+of those), the judge model behind an alias, and anything the provider changes underneath.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from agent_system.adapters.outbound.llm import tool_contracts
 from agent_system.evals.schema import Suite
 
 NOTES_ONLY = {"description", "reference_reply", "allow_do_nothing", "incident", "tags"}
@@ -53,6 +58,7 @@ def fingerprint(suite: Suite) -> dict[str, Any]:
         "cases": {c.id: case_hash(c) for c in cases},
         "scoring": _digest({"settings": settings, "scorers": _SCORERS.read_text()}),
         "rubrics": rubrics,
+        "tools": tool_contracts.contracts(),
     }
 
 
@@ -103,7 +109,7 @@ def compare(a: dict[str, Any] | None, b: dict[str, Any] | None, shared_cases: li
     """
     if not a or not b:
         return {"comparable": None, "known": False, "changed_cases": [], "scoring_changed": None,
-                "changed_rubrics": [],
+                "changed_rubrics": [], "changed_tools": None,
                 "note": "At least one of these runs was recorded before fingerprints, so it is not known "
                         "whether the cases or the scoring changed between them."}
     ca, cb = a.get("cases") or {}, b.get("cases") or {}
@@ -123,5 +129,16 @@ def compare(a: dict[str, Any] | None, b: dict[str, Any] | None, shared_cases: li
     note = ("Same cases, scoring and rubrics in both runs." if not parts else
             "Not a like-for-like comparison: " + "; ".join(parts) + ". A difference in pass rate may come "
             "from the rulebook and not from the app.")
+    # Tool wording is part of the app under test, so it never makes the comparison unfair. It is
+    # reported because it is the first place to look when the pass rate moved. None = a run from
+    # before tools were fingerprinted, which is unknown and not "unchanged".
+    tools = None
+    if "tools" in a and "tools" in b:
+        diff = tool_contracts.changed(a["tools"], b["tools"])
+        tools = sorted(diff["reworded"] + diff["added"] + diff["removed"])
+        if tools:
+            note += (f" The model was told something different about {len(tools)} tool{'s' if len(tools) != 1 else ''} "
+                     f"({', '.join(tools[:8])}{', ...' if len(tools) > 8 else ''}); that is a change to the app and a "
+                     "likely cause of any difference.")
     return {"comparable": not parts, "known": True, "changed_cases": changed, "scoring_changed": scoring,
-            "changed_rubrics": rubrics, "note": note}
+            "changed_rubrics": rubrics, "changed_tools": tools, "note": note}

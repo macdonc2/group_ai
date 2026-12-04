@@ -179,6 +179,8 @@ one GitHub issue labelled `prod-alert`, assigned to the repository owner
 | `spend_hour` | Model spend in the last hour is over $5 | `ALERT_SPEND_HOUR_USD` (0 = off) |
 | `spend_day` | Model spend in the last 24 hours is over $20 | `ALERT_SPEND_DAY_USD` (0 = off) |
 
+**Which build made a turn.** Each saved trace carries `build`: the deployed commit (`GIT_SHA`) and one digest over the wording of every tool the model was offered ([Tool wording](ci.md#tool-wording)). Turns from before and after a change can be told apart without matching timestamps to deploys. Traces saved before 2026-12-04 have no `build`.
+
 **Answering, but badly: the per-turn checks.** The rules above look at how a turn ended. They cannot see an agent that answers every time and answers badly, such as a search provider returning nothing. So every turn is also checked in code when its trace is saved (`evals/turn_checks.py`), and the result is stored in `turn_checks`: one row per turn with its flags (`turn_error`, `tool_failed`, `search_empty`, `search_ungrounded`) and the counts needed for rates. No model is called. Turns stored before the checks existed are checked once at startup, keeping their own dates.
 
 `/health/alerts` reads the last 24 hours of that table (`evaluate_quality`). A day, not an hour, because an hour of a small app holds too few searches for a share to mean anything.

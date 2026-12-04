@@ -260,11 +260,12 @@ async def run_agent_case(case: EvalCase, suite: Suite, env: EvalEnv, judges: lis
         seeded = await seed_user(case, run_id, env.database, env.kg, env.embedder)
         from agent_system.evals.tool_faults import FaultPlan
         from agent_system.evals.web_fixture import web_tools
-        from agent_system.evals.world_fixture import world_tools
+        from agent_system.evals.world_fixture import WriteLedger, world_tools
 
         # This case's fixed outside world, as replacement tools handed to its turns
+        ledger = WriteLedger() if case.write_fixture else None
         overrides = {**web_tools(case.web_fixture),
-                     **world_tools(case.events_fixture, case.calendar_fixture, seeded.user.timezone)}
+                     **world_tools(case.events_fixture, case.calendar_fixture, seeded.user.timezone, ledger)}
         fault_plan = FaultPlan(list(case.tool_faults)) if case.tool_faults else None
         turns = await play_turns(case, seeded, env, tool_overrides=overrides,
                                  tool_interceptor=fault_plan.intercept if fault_plan else None)
@@ -277,7 +278,8 @@ async def run_agent_case(case: EvalCase, suite: Suite, env: EvalEnv, judges: lis
         scores = score_agent_case(case, last["trace"], last["response"], snapshot,
                                   all_traces=[t["trace"] for t in turns], memory_text=memory_text,
                                   llm_call_budget=suite.max_llm_calls,
-                                  fault_report=fault_plan.report() if fault_plan else None)
+                                  fault_report=fault_plan.report() if fault_plan else None,
+                                  write_report=ledger.report() if ledger else None)
         judgements, judge_trace = await judge_agent_case(case, suite, turns, judges) if judges else ({}, None)
     finally:
         if seeded is not None:

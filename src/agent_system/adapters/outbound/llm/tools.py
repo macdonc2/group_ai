@@ -43,12 +43,16 @@ async def run_tool(name: str, func: Any, *, interceptor: Any = None, **kwargs: A
     to observe or replace a call.
 
     `interceptor` is an optional `async (name, kwargs)` run first. It may return a ToolResult
-    to use instead of calling the tool, raise, or return None to let the tool run. It comes
-    from the turn's dependencies; production turns have none, and evals pass one to make
-    tools fail on purpose (`evals/tool_faults.py`).
+    to use instead of calling the tool, raise, or return None to let the tool run. It may also
+    return an `async (result)` function: the tool then runs for real and that function decides
+    what the caller sees, which is how a call that took effect and then timed out is simulated.
+    It comes from the turn's dependencies; production turns have none, and evals pass one to
+    make tools fail on purpose (`evals/tool_faults.py`).
     """
     if interceptor is not None:
         early = await interceptor(name, kwargs)
+        if callable(early):
+            return await early(await func(**kwargs))
         if early is not None:
             return early
     return await func(**kwargs)

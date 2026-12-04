@@ -130,6 +130,25 @@ replaces. Runs on `main` are never cancelled, so each commit there has its own
 result. Every job has a timeout a few times its normal duration, so a hung test
 fails in minutes instead of holding a runner for six hours.
 
+### Tool wording
+
+A tool's description and argument schema are prompt text. Rewording one changes what the
+model does, and no test in this tier can say whether for better or worse. So the wording is
+fingerprinted (`adapters/outbound/llm/tool_contracts.py`): one hash per tool of each chat
+engine, committed in `tool_contracts.snapshot.json`. A unit test fails when a hash differs
+from the snapshot.
+
+The test does not judge the change. It makes the change a deliberate step:
+
+1. Run the eval suites that cover the tool. The gates (`incidents`, `injection`) by putting
+   the `run-evals` label on the pull request; `tool_selection` for most tools; `retry_safety`
+   for `add_to_calendar`. These cost money, which is why CI does not run them for you.
+2. Accept the wording: `python scripts/tool_contracts.py --update`, and commit the snapshot
+   with the change. `python scripts/tool_contracts.py` alone lists what differs.
+
+A library upgrade that changes how argument schemas are generated also trips it. That is
+correct: the model is being sent something different.
+
 ## Live evals
 
 `evals.yml` runs the eval harness ([evals.md](evals.md)) against the real

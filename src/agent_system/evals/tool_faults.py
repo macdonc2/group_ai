@@ -17,6 +17,9 @@ Kinds, and what each one tests:
 - `exception`: the tool raises. Tests that an unhandled crash in a tool does not crash the turn.
 - `timeout`: the tool raises `TimeoutError`. Same, for the timeout path.
 - `empty`: the tool succeeds with nothing. Tests that "no results" is not turned into an answer.
+- `timeout_after`: the tool runs for real and then raises `TimeoutError`, so the agent is told
+  the call timed out although it took effect. This is the ambiguous timeout: for a tool that
+  writes, calling it again makes a second copy. Tests that a write is not blindly repeated.
 
 `times: N` fails only the first N calls and lets later ones through, for retry behaviour.
 Without it every call fails.
@@ -37,12 +40,13 @@ DEFAULT_MESSAGES = {
     "exception": "connection reset by peer",
     "timeout": "timed out after 30 seconds",
     "empty": "No results found.",
+    "timeout_after": "timed out after 30 seconds waiting for a response; it is not known whether the request went through",
 }
 
 
 class ToolFault(BaseModel):
     tool: str                                              # name in the tool registry, e.g. web_search
-    kind: Literal["error", "exception", "timeout", "empty"] = "error"
+    kind: Literal["error", "exception", "timeout", "empty", "timeout_after"] = "error"
     message: str | None = None                             # what the failure says; a realistic default otherwise
     times: int | None = None                               # fail the first N calls only; None = every call
     required: bool = True                                  # the case fails if this fault never fired; set false for
@@ -68,14 +72,20 @@ class FaultPlan:
     async def intercept(self, name: str, kwargs: dict[str, Any]) -> Any:
         """The hook `tools.run_tool` runs before every tool call of this case's turns (the
         runner passes it as `AgentDependencies.tool_interceptor`). Returns a result to use
-        instead of calling the tool, raises to simulate a crash, or returns None to let the
-        real tool run."""
+        instead of calling the tool, raises to simulate a crash, returns None to let the
+        real tool run, or (for `timeout_after`) returns a function that runs after the real
+        tool and raises."""
         fault = self.next_fault(name)
         if fault is None:
             return None
         from agent_system.adapters.outbound.llm.tools import ToolResult
 
         message = fault.message or DEFAULT_MESSAGES[fault.kind]
+        if fault.kind == "timeout_after":
+            async def after(_result: Any) -> Any:
+                raise TimeoutError(message)
+
+            return after
         if fault.kind == "exception":
             raise RuntimeError(message)
         if fault.kind == "timeout":
