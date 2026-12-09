@@ -152,7 +152,7 @@ async def ask_knowledge_graph(
     install_llm_capture()
     trace = TurnTrace(user_input=payload.question)
     trace.enter_node("GraphExplorer")
-    with bind_trace(trace):
+    with bind_trace(trace, name="graph question"):
         result = await ask_graph(
             snapshot,
             payload.question.strip(),

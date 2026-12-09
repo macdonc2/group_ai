@@ -19,9 +19,10 @@ a deploy of this service.
 
 **LangSmith** is a second, separate destination (`setup_langsmith`), off unless
 `LANGSMITH_API_KEY` is set. It receives only the agent spans (agent run, model
-request, tool call), which is what LangSmith draws as a run tree, and only for
-requests that were marked for export (`mark_for_langsmith`): by default an
-admin's own requests. Those spans carry the prompt, the answer and tool
+request, tool call) and the one span that stands for the whole turn
+(`trace.bind_trace`), so each turn is a single run tree with the request and
+the reply on top. It receives them only for requests that were marked for
+export (`mark_for_langsmith`): by default an admin's own requests. Those spans carry the prompt, the answer and tool
 results in full, and they leave for an outside service, which is why the
 default is narrow and nothing is sent without a key.
 """
@@ -34,6 +35,8 @@ import os
 from typing import Any
 
 from opentelemetry.sdk.trace import SpanProcessor
+
+from agent_system.adapters.outbound.telemetry.trace import TURN_SCOPE, current_thread
 
 logger = logging.getLogger(__name__)
 
@@ -145,10 +148,18 @@ def mark_for_langsmith(allowed: bool) -> None:
 
 
 class LangSmithSpanFilter(SpanProcessor):
-    """Passes on only agent spans, and only from contexts marked for export.
+    """Passes on only agent and turn spans, and only from contexts marked for export.
 
     The decision is made when a span starts, in the context that starts it, and remembered by
     span id until the span ends: a span may end in a different context from the one it began in.
+
+    Three things LangSmith needs are added as the span starts:
+
+    * the topmost span sent is marked as a root. Its real parent, when it has one, is the HTTP
+      request span, which is never sent, and LangSmith drops a span whose parent it never saw;
+    * an agent's span is named after the agent, not the generic "agent run";
+    * every span carries the conversation id, which is how LangSmith lines turns up as a thread
+      (it wants the id on child runs too, not only on the top one).
     """
 
     def __init__(self, inner: Any, *, everyone: bool = False) -> None:
@@ -157,9 +168,23 @@ class LangSmithSpanFilter(SpanProcessor):
 
     def on_start(self, span: Any, parent_context: Any = None) -> None:
         scope = getattr(span, "instrumentation_scope", None)
-        if getattr(scope, "name", "") == AGENT_SCOPE and (self.everyone or _langsmith_ok.get()):
-            self._wanted.add(span.context.span_id)
-            self.inner.on_start(span, parent_context)
+        if getattr(scope, "name", "") not in (AGENT_SCOPE, TURN_SCOPE) or not (self.everyone or _langsmith_ok.get()):
+            return
+        try:
+            parent = getattr(span, "parent", None)
+            if parent is None or parent.span_id not in self._wanted:
+                span.set_attribute("langsmith.is_root", True)
+            attrs = span.attributes or {}
+            agent = attrs.get("gen_ai.agent.name") or attrs.get("agent_name")
+            if agent and attrs.get("gen_ai.operation.name") != "chat":
+                span.set_attribute("langsmith.trace.name", str(agent))
+            thread = current_thread()
+            if thread:
+                span.set_attribute("langsmith.metadata.thread_id", thread)
+        except Exception as exc:  # noqa: BLE001 - telemetry must never break a turn
+            logger.debug("langsmith span labelling failed: %s", exc)
+        self._wanted.add(span.context.span_id)
+        self.inner.on_start(span, parent_context)
 
     def on_end(self, span: Any) -> None:
         if span.context.span_id in self._wanted:

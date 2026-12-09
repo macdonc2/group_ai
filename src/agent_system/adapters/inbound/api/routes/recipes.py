@@ -664,7 +664,7 @@ async def pitch_recipes(payload: PitchBody, current_user_id: CurrentUserId, sess
                 request=request, find_cookbook=find_cookbook, find_web=find_web if request.allow_web else None,
                 model_name=_model_name(model_string),
             )
-            with bind_trace(trace):
+            with bind_trace(trace, name="recipes"):
                 token = set_current_node("Recipes")
                 try:
                     trace.enter_node("Recipes")
