@@ -147,6 +147,11 @@ async def _stopped_turn(state: WorkflowState, deps: AgentDependencies, trace: Tu
     return WorkflowResult.from_state(state)
 
 
+def _turn_name(deps: AgentDependencies) -> str:
+    """Which feature this turn belongs to, for the tracing backend: "chat" unless the caller said."""
+    return str(getattr(deps, "source", None) or "chat")
+
+
 async def _run_fsm_engine(
     user_input: str,
     state: WorkflowState,
@@ -154,7 +159,7 @@ async def _run_fsm_engine(
     trace: TurnTrace,
     max_llm_calls: int,
 ) -> WorkflowResult:
-    with bind_trace(trace):
+    with bind_trace(trace, name=_turn_name(deps), thread=str(state.conversation.id)):
         node_token = set_current_node(None)
         try:
             async with agent_workflow.iter(ReceiveInput(user_input=user_input), state=state, deps=deps) as run:
@@ -233,7 +238,7 @@ async def _run_loop_engine(
     state.is_complete = False
     state.error = None
 
-    with bind_trace(trace):
+    with bind_trace(trace, name=_turn_name(deps), thread=str(state.conversation.id)):
         node_token = set_current_node("ChatLoop")
         try:
             trace.enter_node("ChatLoop")

@@ -114,3 +114,108 @@ def test_without_a_key_nothing_is_set_up_and_the_default_is_admins_only(monkeypa
     settings = Settings(_env_file=None)
     assert settings.langsmith_api_key is None
     assert settings.langsmith_export_for == "superusers"
+
+
+# -- one trace per turn ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def turn_world(monkeypatch):
+    """The process-wide tracer provider, swapped for a private one with the filter on it."""
+    from agent_system.adapters.outbound.telemetry import trace as trace_module
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(LangSmithSpanFilter(SimpleSpanProcessor(exporter)))
+    monkeypatch.setattr(trace_module, "_provider", provider)
+    return provider, exporter
+
+
+def _by_name(exporter) -> dict:
+    return {span.name: span for span in exporter.get_finished_spans()}
+
+
+def test_a_turn_is_one_trace_with_the_request_and_the_reply_on_top(turn_world):
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace
+
+    provider, exporter = turn_world
+
+    def turn():
+        mark_for_langsmith(True)
+        trace = TurnTrace(user_input="what is on this weekend?")
+        with bind_trace(trace, name="chat", thread="conv-1"):
+            for agent in ("router", "writer"):
+                tracer = provider.get_tracer(AGENT_SCOPE)
+                with (tracer.start_as_current_span("agent run", attributes={"gen_ai.agent.name": agent}),
+                      tracer.start_as_current_span("chat some-model", attributes={
+                          "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent})):
+                    pass
+            trace.finish(response="a market and a concert")
+    _run(turn)
+
+    spans = exporter.get_finished_spans()
+    assert len({s.context.trace_id for s in spans}) == 1                     # everything in one trace
+    top = _by_name(exporter)["chat"]
+    assert top.parent is None
+    assert top.attributes["gen_ai.prompt"] == "what is on this weekend?"
+    assert top.attributes["gen_ai.completion"] == "a market and a concert"
+    assert top.attributes["langsmith.is_root"] is True
+    agents = [s for s in spans if s.name == "agent run"]
+    assert {s.parent.span_id for s in agents} == {top.context.span_id}       # the agents hang off the turn
+    assert sorted(s.attributes["langsmith.trace.name"] for s in agents) == ["router", "writer"]
+    assert all("langsmith.is_root" not in s.attributes for s in spans if s is not top)
+    model_calls = [s for s in spans if s.name == "chat some-model"]
+    assert all("langsmith.trace.name" not in s.attributes for s in model_calls)   # a model call keeps its own name
+    assert {s.attributes["langsmith.metadata.thread_id"] for s in spans} == {"conv-1"}   # on every run, children too
+
+
+def test_a_turn_that_fails_still_reports_what_was_asked_and_why(turn_world):
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace
+
+    _, exporter = turn_world
+
+    def turn():
+        mark_for_langsmith(True)
+        trace = TurnTrace(user_input="book it")
+
+        def failing():
+            with bind_trace(trace, name="chat"):
+                trace.finish(error="RuntimeError: calendar down")
+                raise RuntimeError("calendar down")
+
+        with pytest.raises(RuntimeError, match="calendar down"):
+            failing()
+    _run(turn)
+    top = _by_name(exporter)["chat"]
+    assert top.attributes["gen_ai.prompt"] == "book it"
+    assert top.attributes["langsmith.metadata.turn_error"] == "RuntimeError: calendar down"
+    assert "langsmith.metadata.thread_id" not in top.attributes
+
+
+def test_an_agent_under_an_http_request_span_is_marked_as_the_top_of_what_is_sent(sent):
+    provider, exporter = sent()
+
+    def work():
+        mark_for_langsmith(True)
+        with (provider.get_tracer("opentelemetry.instrumentation.fastapi").start_as_current_span("POST /chat"),
+              provider.get_tracer(AGENT_SCOPE).start_as_current_span("agent run")):
+            pass
+    _run(work)
+    (span,) = exporter.get_finished_spans()
+    assert span.parent is not None                    # its real parent, the request span, is never sent
+    assert span.attributes["langsmith.is_root"] is True
+
+
+def test_binding_no_trace_opens_no_turn_and_an_unmarked_turn_sends_nothing(turn_world):
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace, current_trace
+
+    _, exporter = turn_world
+
+    def work():
+        with bind_trace(None):
+            assert current_trace() is None
+        with bind_trace(TurnTrace(user_input="hello"), name="chat") as bound:
+            assert current_trace() is bound
+        assert current_trace() is None
+    _run(work)
+    assert exporter.get_finished_spans() == ()

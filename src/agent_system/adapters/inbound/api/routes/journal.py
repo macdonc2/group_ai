@@ -480,7 +480,7 @@ async def chat_about_day(payload: ChatRequest, current_user_id: CurrentUserId, s
                 trace=trace, emit=emit, session_factory=_own_session, day=day, day_entries=day_entries, reader=reader,
                 history_omitted=history_omitted,
             )
-            with bind_trace(trace):
+            with bind_trace(trace, name="journal", thread=f"journal:{day}"):
                 token = set_current_node("Journal")
                 try:
                     trace.enter_node("Journal")

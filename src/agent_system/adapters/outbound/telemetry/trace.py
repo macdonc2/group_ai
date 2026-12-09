@@ -313,13 +313,54 @@ def current_trace() -> TurnTrace | None:
     return _current_trace.get()
 
 
+TURN_SCOPE = "agent-system.turn"  # instrumentation scope of the one span that stands for a whole turn
+_current_thread: contextvars.ContextVar[str | None] = contextvars.ContextVar("turn_thread", default=None)
+
+
+def current_thread() -> str | None:
+    """The conversation the current turn belongs to, if it was named."""
+    return _current_thread.get()
+
+
 @contextmanager
-def bind_trace(trace: TurnTrace | None) -> Iterator[TurnTrace | None]:
+def bind_trace(trace: TurnTrace | None, *, name: str = "turn", thread: str | None = None) -> Iterator[TurnTrace | None]:
+    """Bind `trace` for the block, and open one span that stands for the whole turn.
+
+    Every agent, model and tool span made inside the block nests under that span, so a tracing
+    backend shows the turn as one trace: what was asked on top, the steps inside, the reply at
+    the end. `name` says which feature the turn belongs to ("chat", "journal"); `thread` is the
+    conversation it is part of, which lets a backend line the turns of a conversation up.
+    """
     token = _current_trace.set(trace)
+    thread_token = _current_thread.set(thread)
     try:
-        yield trace
+        if trace is None:
+            yield trace
+            return
+        with tracer_provider().get_tracer(TURN_SCOPE).start_as_current_span(name) as span:
+            try:
+                yield trace
+            finally:
+                _describe_turn(span, trace, name, thread)
     finally:
+        _current_thread.reset(thread_token)
         _current_trace.reset(token)
+
+
+def _describe_turn(span: Any, trace: TurnTrace, name: str, thread: str | None) -> None:
+    """What was asked and what was answered, under the attribute names LangSmith reads as a
+    run's input and output (its OpenTelemetry mapping; other backends just show them)."""
+    try:
+        span.set_attribute("langsmith.span.kind", "chain")
+        span.set_attribute("langsmith.trace.name", name)
+        span.set_attribute("gen_ai.prompt", _clip(trace.user_input or "", 20000))
+        span.set_attribute("gen_ai.completion", _clip(trace.response or "", 20000))
+        if trace.error:
+            span.set_attribute("langsmith.metadata.turn_error", _clip(trace.error, 500))
+        if thread:
+            span.set_attribute("langsmith.metadata.thread_id", thread)
+    except Exception as exc:  # noqa: BLE001 - telemetry must never break a turn
+        logger.debug("describing the turn span failed: %s", exc)
 
 
 @contextmanager
