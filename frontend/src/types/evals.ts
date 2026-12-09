@@ -340,6 +340,8 @@ export interface ReviewQueueItem {
   tools: number;
   auto_flags?: number; // search queries carrying a number the model was not given
   flags?: string[]; // what the per-turn code checks stored: turn_error, tool_failed, search_empty, search_ungrounded
+  steps?: { tool: string; ok: boolean }[]; // tool calls across the turns, in order
+  answer?: string; // the last thing the assistant said, clipped
   cost_usd: number | null;
   last_at: string | null;
   review: TraceReview | null;
@@ -416,3 +418,43 @@ export interface ReviewSummary {
 
 export type ReviewShow = 'unreviewed' | 'reviewed' | 'failed' | 'all';
 export type ReviewOrder = 'flagged' | 'random' | 'recent';
+
+// Error analysis after the first read (evals/error_analysis.py): every note as a row, failure
+// modes with a definition, and the notes laid out by how alike they read.
+
+export interface ReviewNote extends TraceReview {
+  id: string;
+  kind: 'conversation' | 'turn';
+  source: string;
+  title: string; // how the conversation opened
+  created_at: string | null;
+}
+
+export interface FailureMode {
+  mode: string;
+  definition: string;
+  examples: string[]; // unit ids pinned as reference examples
+  defined: boolean; // false: used in reviews, never given a definition
+  count: number;
+  share_of_reviewed: number | null; // over every trace read
+  share_of_failed: number | null;
+  sources: Record<string, number>;
+}
+
+export interface ReviewNotes {
+  notes: ReviewNote[];
+  modes: FailureMode[];
+}
+
+export interface NoteClusters {
+  points: { id: string; x: number; y: number; cluster: number }[];
+  clusters: { cluster: number; size: number; representatives: string[] }[];
+  k: number;
+  silhouette: number | null; // near 1: tight, separate groups; near 0: they overlap
+  weak: boolean;
+  embedded: number; // notes sent to the embedding model by this request
+  notes: number;
+  needed: number;
+}
+
+export type ReviewStep = 'read' | 'table' | 'group' | 'recode';

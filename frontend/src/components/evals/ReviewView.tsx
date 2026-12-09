@@ -7,17 +7,25 @@ import { useReviewStore } from '../../stores/reviewStore';
 import { api } from '../../lib/api';
 import type { CheckAgreement, DraftCase, ReviewCheck, ReviewSummary, ReviewTurn, ReviewUnit, TraceReview, TurnTrace } from '../../types';
 import { TraceViewer } from './TraceViewer';
+import { GroupingBoard, OpenCodingTable, RecodeGrid, StepTabs } from './ErrorAnalysis';
 import { fmtMs, fmtUsd } from './treeModel';
 
 /** Trace review: read one real conversation whole, write what went wrong, name it. No model is involved. */
 export function ReviewView() {
-  const { selectedId, detail, summary, load } = useReviewStore();
+  const { selectedId, detail, summary, load, step } = useReviewStore();
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (!selectedId) return <SummaryPanel summary={summary} />;
+  if (!selectedId) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col">
+        <StepTabs />
+        {step === 'table' ? <OpenCodingTable /> : step === 'group' ? <GroupingBoard /> : step === 'recode' ? <RecodeGrid /> : <SummaryPanel summary={summary} />}
+      </div>
+    );
+  }
   if (!detail) {
     return <div className="flex-1 flex items-center justify-center"><Loader2 className="animate-spin text-slate-400" /></div>;
   }
@@ -43,7 +51,7 @@ function ReviewDetail({ detail, known }: { detail: ReviewUnit; known: string[] }
       <div className="flex-1 min-w-0 min-h-0 overflow-y-auto">
         <div className="p-3 pb-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
           <button onClick={() => select(null)} className="inline-flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200">
-            <ArrowLeft size={13} /> Failure modes
+            <ArrowLeft size={13} /> Back
           </button>
           <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-medium text-slate-700 dark:text-slate-200">{detail.source}</span>
           <span>{detail.turns.length} {detail.turns.length === 1 ? 'turn' : 'turns'}</span>

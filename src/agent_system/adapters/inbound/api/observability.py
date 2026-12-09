@@ -43,12 +43,16 @@ def current_request_id() -> str | None:
     return ctx["request_id"] if ctx else None
 
 
-def set_request_user(user_id: str) -> None:
-    """Attach the authenticated user to the current request's log lines."""
+def set_request_user(user_id: str, *, superuser: bool = False) -> None:
+    """Attach the authenticated user to the current request's log lines, and say whether
+    this request's agent runs may go to LangSmith (an admin's own requests, by default)."""
     ctx = _request.get()
     if ctx is not None:
         ctx["user_id"] = user_id
     _annotate_span(**{"enduser.id": user_id})
+    from agent_system.adapters.outbound.telemetry.otel import mark_for_langsmith
+
+    mark_for_langsmith(superuser)
 
 
 def _annotate_span(**attributes: Any) -> None:

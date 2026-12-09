@@ -22,6 +22,8 @@ import type {
   EvalCaseDetail,
   ReviewOrder,
   ReviewQueue,
+  NoteClusters,
+  ReviewNotes,
   ReviewShow,
   ReviewSummary,
   CheckAgreement,
@@ -647,6 +649,15 @@ export const api = {
     reviewChecks: (mode: string) => fetchApi<CheckAgreement>(`/evals/review/checks?mode=${encodeURIComponent(mode)}`),
     renameFailureMode: (old: string, next: string) =>
       fetchApi<{ old: string; new: string; changed: number }>('/evals/review/modes/rename', { method: 'POST', body: JSON.stringify({ old, new: next }) }),
+    reviewNotes: () => fetchApi<ReviewNotes>('/evals/review/notes'),
+    defineFailureMode: (name: string, body: { definition: string; examples: string[] }) =>
+      fetchApi<{ mode: string; definition: string; examples: string[] }>(`/evals/review/modes?name=${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+    deleteFailureMode: (name: string) =>
+      fetchApi<{ mode: string; changed: number }>(`/evals/review/modes?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    assignFailureMode: (body: { mode: string; unit_ids: string[]; present: boolean; replaces?: string }) =>
+      fetchApi<{ mode: string; changed: string[]; skipped: { id: string; why: string }[] }>('/evals/review/modes/assign', { method: 'POST', body: JSON.stringify(body) }),
+    clusterNotes: (body: { k: number | null; include_passed?: boolean }) =>
+      fetchApi<NoteClusters>('/evals/review/clusters', { method: 'POST', body: JSON.stringify(body) }),
   },
 
   updateCalendarSettings: async (settings: {

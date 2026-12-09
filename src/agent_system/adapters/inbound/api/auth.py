@@ -105,7 +105,7 @@ async def authenticate_token(raw: str | None, secret_key: str | None = None) -> 
 
     from agent_system.adapters.inbound.api.observability import set_request_user
 
-    set_request_user(user.id)
+    set_request_user(user.id, superuser=bool(user.is_superuser))
     return TokenData(user_id=user.id, email=user.email, is_superuser=bool(user.is_superuser))
 
 

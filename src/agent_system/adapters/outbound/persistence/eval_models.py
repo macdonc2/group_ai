@@ -8,7 +8,17 @@ these are new tables rather than new columns on existing ones.
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.sqlite import JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -147,3 +157,36 @@ class ConversationReviewModel(Base):
     first_bad_trace_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class FailureModeModel(Base):
+    """What a failure mode means to the person who named it: a one-line definition and a few
+    reviewed units pinned as reference examples. The name is the same normalised string the
+    reviews carry in `failure_modes`; a mode used in reviews but never defined has no row here."""
+
+    __tablename__ = "failure_modes"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_failure_mode"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    definition: Mapped[str] = mapped_column(Text, default="")
+    examples: Mapped[list[str]] = mapped_column(JSON, default=list)  # unit ids
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ReviewNoteEmbeddingModel(Base):
+    """The embedding of one review note, kept so grouping notes again costs nothing. Keyed by
+    the note's text (`note_hash`), so an edited note is embedded again and the old row replaced."""
+
+    __tablename__ = "review_note_embeddings"
+    __table_args__ = (UniqueConstraint("user_id", "unit_id", name="uq_review_note_embedding"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    unit_id: Mapped[str] = mapped_column(String(120))
+    note_hash: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(64))
+    vector: Mapped[bytes] = mapped_column(LargeBinary)  # float32, native byte order
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
