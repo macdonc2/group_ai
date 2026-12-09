@@ -15,12 +15,14 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
 
 from agent_system.adapters.inbound.api.auth import RequireSuperuser
-from agent_system.adapters.inbound.api.dependencies import SessionDep
+from agent_system.adapters.inbound.api.dependencies import ContainerDep, SessionDep
 from agent_system.adapters.outbound.persistence import (
     ConversationReviewModel,
     EvalCaseResultModel,
     EvalHumanLabelModel,
     EvalRunModel,
+    FailureModeModel,
+    ReviewNoteEmbeddingModel,
     TraceReviewModel,
     TurnCheckModel,
     TurnTraceModel,
@@ -152,6 +154,11 @@ async def start_run(payload: RunCreate, token: RequireSuperuser) -> dict[str, An
         finally:
             _tasks.pop(run_id, None)
 
+    # An eval run is many agent turns. They are scored here, and sending them to LangSmith
+    # would use up its monthly trace allowance, so the task starts unmarked.
+    from agent_system.adapters.outbound.telemetry.otel import mark_for_langsmith
+
+    mark_for_langsmith(False)
     _tasks[run_id] = asyncio.create_task(_go(), name=f"eval-{run_id}")
     return {"id": run_id, "status": "running"}
 
@@ -565,6 +572,10 @@ async def review_queue(
             "flags": u["flags"],       # what the per-turn code checks stored (evals/turn_checks.py)
             "errors": len(errors), "error": errors[0] if errors else None,
             "tools": sum(len(t.get("tool_calls") or []) for t in traces),
+            # enough to read a row without opening it: what was done and what was finally said
+            "steps": [{"tool": str(c.get("tool") or "?"), "ok": c.get("success") is not False}
+                      for t in traces for c in t.get("tool_calls") or []][:24],
+            "answer": str((traces[-1].get("response") if traces else "") or "")[:600],
             "cost_usd": round(u["cost_usd"], 6), "last_at": u["last_at"].isoformat() if u["last_at"] else None,
             "review": _review_out(reviews.get(u["id"])),
         }
@@ -749,10 +760,25 @@ async def save_review(payload: ReviewIn, token: RequireSuperuser, session: Sessi
             row = ConversationReviewModel(id=str(uuid.uuid4()), user_id=token.user_id, source=unit.source,
                                           conversation_id=unit.conversation_id)
         session.add(row)
-    row.passed, row.note, row.failure_modes = payload.passed, payload.note, payload.failure_modes
-    if unit.kind == "conversation":
-        row.first_bad_trace_id = payload.first_bad_trace_id
-    await session.commit()
+
+    def fill(target: Any) -> None:
+        target.passed, target.note, target.failure_modes = payload.passed, payload.note, payload.failure_modes
+        if unit.kind == "conversation":
+            target.first_bad_trace_id = payload.first_bad_trace_id
+
+    fill(row)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Two saves of a unit with no review yet arrived together (a note saved as the box loses
+        # focus, and a verdict clicked at once): the other one created the row first. Apply this
+        # save to that row, so the later request wins as it would have a moment later.
+        await session.rollback()
+        row = await _review_row(session, unit, token.user_id)
+        if row is None:
+            raise
+        fill(row)
+        await session.commit()
     await session.refresh(row)
     return {"review": _review_out(row)}
 
@@ -770,5 +796,229 @@ async def rename_failure_mode(payload: ModeRename, token: RequireSuperuser, sess
         if old in (row.failure_modes or []):
             row.failure_modes = rename_mode(row.failure_modes, old, new)
             changed += 1
+    # The definition follows the name. Merging onto a mode that has its own keeps that one and
+    # pools the examples: the target is the name the person chose to keep.
+    defs = await _mode_definitions(session, token.user_id)
+    if old in defs and old != new:
+        if new in defs:
+            defs[new].examples = list(dict.fromkeys([*(defs[new].examples or []), *(defs[old].examples or [])]))[:MAX_EXAMPLES]
+            if not defs[new].definition:
+                defs[new].definition = defs[old].definition
+            await session.delete(defs[old])
+        else:
+            defs[old].name = new
     await session.commit()
     return {"old": old, "new": new, "changed": changed}
+
+
+# ---------------------------------------------------------------------------
+# Error analysis after the first read (evals/error_analysis.py): the notes as a table, failure
+# modes with definitions, grouping notes by similarity, and marking every trace per mode.
+# ---------------------------------------------------------------------------
+
+from agent_system.evals.error_analysis import MAX_DEFINITION_CHARS, MAX_EXAMPLES  # noqa: E402
+
+
+class ModeDefinitionIn(BaseModel):
+    definition: str = Field(default="", max_length=MAX_DEFINITION_CHARS)
+    examples: list[str] = Field(default_factory=list, max_length=MAX_EXAMPLES)  # unit ids
+
+
+class ModeAssign(BaseModel):
+    """Mark `mode` as present or absent on some of the caller's reviewed units. With
+    `replaces`, that mode is removed from the same units: moving notes from one mode to
+    another, which is also how a mode is split."""
+
+    mode: str = Field(min_length=1, max_length=60)
+    unit_ids: list[str] = Field(min_length=1, max_length=500)
+    present: bool = True
+    replaces: str | None = Field(default=None, max_length=60)
+
+
+class ClusterIn(BaseModel):
+    k: int | None = Field(default=None, ge=2, le=12)  # None: pick the number of groups that separates best
+    include_passed: bool = False
+
+
+async def _mode_definitions(session: Any, user_id: str) -> dict[str, Any]:
+    return {row.name: row for row in (await session.execute(
+        select(FailureModeModel).where(FailureModeModel.user_id == user_id))).scalars()}
+
+
+async def _reviewed_notes(session: Any, user_id: str) -> list[dict[str, Any]]:
+    """Every review the caller has saved, with how its conversation opened, oldest first."""
+    from agent_system.evals.trace_review import unit_for
+
+    await _carry_over_turn_reviews(session, user_id)
+    reviews = await _reviews_by_unit(session, user_id)
+    opened: dict[str, dict[str, Any]] = {}
+    for trace_id, source, conversation_id, user_input in (await session.execute(
+            select(TurnTraceModel.id, TurnTraceModel.source, TurnTraceModel.conversation_id, TurnTraceModel.user_input)
+            .where(TurnTraceModel.user_id == user_id).order_by(TurnTraceModel.created_at))).all():
+        unit = unit_for(source, conversation_id, trace_id)
+        if unit.id in reviews:
+            opened.setdefault(unit.id, {"kind": unit.kind, "source": source, "title": (user_input or "")[:300]})
+    notes = [{"id": unit_id, **opened[unit_id], **(_review_out(row) or {}), "created_at": row.created_at}
+             for unit_id, row in reviews.items() if unit_id in opened]  # a review whose traces are gone is left out
+    notes.sort(key=lambda n: n["created_at"])
+    for n in notes:
+        n["created_at"] = n["created_at"].isoformat() if n["created_at"] else None
+    return notes
+
+
+async def _mode_rows(session: Any, user_id: str, notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from agent_system.evals.error_analysis import mode_table
+
+    defs = await _mode_definitions(session, user_id)
+    return mode_table([{"unit_id": n["id"], "passed": n["passed"], "failure_modes": n["failure_modes"],
+                        "source": n["source"]} for n in notes],
+                      {name: {"definition": d.definition, "examples": list(d.examples or [])} for name, d in defs.items()})
+
+
+@router.get("/review/notes")
+async def review_notes(token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
+    """All of the caller's reviews as rows (unit, note, verdict, failure modes), and every
+    failure mode with its definition and how often it occurs. Feeds the grouping board and
+    the recode grid, which need every note at once and none of the trace detail."""
+    notes = await _reviewed_notes(session, token.user_id)
+    return {"notes": notes, "modes": await _mode_rows(session, token.user_id, notes)}
+
+
+@router.put("/review/modes")
+async def define_failure_mode(payload: ModeDefinitionIn, token: RequireSuperuser, session: SessionDep,
+                              name: str = Query(min_length=1, max_length=60)) -> dict[str, Any]:
+    """Create a failure mode, or set its one-line definition and reference examples."""
+    from agent_system.evals.trace_review import normalise_mode
+
+    mode = normalise_mode(name)
+    if not mode:
+        raise HTTPException(status_code=422, detail="A failure mode needs a name")
+    reviewed = set(await _reviews_by_unit(session, token.user_id))
+    examples = list(dict.fromkeys(e for e in payload.examples if e in reviewed))
+    row = (await _mode_definitions(session, token.user_id)).get(mode)
+    if row is None:
+        row = FailureModeModel(id=str(uuid.uuid4()), user_id=token.user_id, name=mode)
+        session.add(row)
+    row.definition, row.examples = payload.definition.strip(), examples
+    await session.commit()
+    return {"mode": mode, "definition": row.definition, "examples": examples}
+
+
+@router.delete("/review/modes")
+async def delete_failure_mode(token: RequireSuperuser, session: SessionDep,
+                              name: str = Query(min_length=1, max_length=60)) -> dict[str, Any]:
+    """Remove a failure mode: its definition, and the mark on every review that carries it.
+    The reviews themselves (note, verdict) stay."""
+    from agent_system.evals.trace_review import normalise_mode
+
+    mode = normalise_mode(name)
+    changed = 0
+    for row in (await _reviews_by_unit(session, token.user_id)).values():
+        if mode in (row.failure_modes or []):
+            row.failure_modes = [m for m in row.failure_modes if m != mode]
+            changed += 1
+    definition = (await _mode_definitions(session, token.user_id)).get(mode)
+    if definition is not None:
+        await session.delete(definition)
+    await session.commit()
+    return {"mode": mode, "changed": changed}
+
+
+@router.post("/review/modes/assign")
+async def assign_failure_mode(payload: ModeAssign, token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
+    """Mark a failure mode present or absent on reviewed units. Units the caller has not
+    reviewed are skipped, and so is one marked acceptable (it cannot carry a failure) or one
+    already carrying the most modes a review holds."""
+    from agent_system.evals.trace_review import MAX_MODES_PER_REVIEW, normalise_mode
+
+    mode = normalise_mode(payload.mode)
+    replaces = normalise_mode(payload.replaces) if payload.replaces else None
+    if not mode:
+        raise HTTPException(status_code=422, detail="A failure mode needs a name")
+    reviews = await _reviews_by_unit(session, token.user_id)
+    changed, skipped = [], []
+    for unit_id in dict.fromkeys(payload.unit_ids):
+        row = reviews.get(unit_id)
+        if row is None:
+            skipped.append({"id": unit_id, "why": "not reviewed"})
+            continue
+        modes = [m for m in (row.failure_modes or []) if m != replaces]
+        if payload.present and mode not in modes:
+            if row.passed is True:
+                skipped.append({"id": unit_id, "why": "marked acceptable"})
+                continue
+            if len(modes) >= MAX_MODES_PER_REVIEW:
+                skipped.append({"id": unit_id, "why": f"already has {MAX_MODES_PER_REVIEW} failure modes"})
+                continue
+            modes.append(mode)
+        elif not payload.present:
+            modes = [m for m in modes if m != mode]
+        if modes != list(row.failure_modes or []):
+            row.failure_modes = modes
+            changed.append(unit_id)
+    await session.commit()
+    return {"mode": mode, "present": payload.present, "changed": changed, "skipped": skipped}
+
+
+@router.post("/review/clusters")
+async def cluster_review_notes(payload: ClusterIn, token: RequireSuperuser, session: SessionDep,
+                               container: ContainerDep) -> dict[str, Any]:
+    """Group the caller's notes by how alike they read, and place them on a plane.
+
+    Each note is embedded once and the vector kept; an edited note is embedded again. The
+    notes are the caller's own words about their own conversations, and embedding them sends
+    that text to the embedding provider. Notes on units marked acceptable are left out unless
+    asked for: the exercise groups what went wrong.
+    """
+    from agent_system.evals.error_analysis import (
+        MIN_NOTES_TO_CLUSTER,
+        cluster_notes,
+        note_hash,
+        pack_vector,
+        unpack_vector,
+    )
+
+    notes = [n for n in await _reviewed_notes(session, token.user_id)
+             if n["note"].strip() and (payload.include_passed or n["passed"] is not True)]
+    if len(notes) < MIN_NOTES_TO_CLUSTER:
+        return {"points": [], "clusters": [], "k": 0, "silhouette": None, "weak": False, "embedded": 0,
+                "notes": len(notes), "needed": MIN_NOTES_TO_CLUSTER}
+    cached = {row.unit_id: row for row in (await session.execute(
+        select(ReviewNoteEmbeddingModel).where(ReviewNoteEmbeddingModel.user_id == token.user_id))).scalars()}
+    hashes = {n["id"]: note_hash(n["note"]) for n in notes}
+    stale = [n for n in notes if n["id"] not in cached or cached[n["id"]].note_hash != hashes[n["id"]]]
+    embedded = 0
+    if stale:
+        embedder = container.embedding_adapter
+        if embedder is None:
+            raise HTTPException(status_code=503, detail="Grouping needs the embedding model, which needs the system OpenAI key")
+        try:
+            results = []
+            for start in range(0, len(stale), 100):
+                results += await embedder.embed_batch([n["note"] for n in stale[start:start + 100]])
+        except Exception as exc:  # noqa: BLE001 - whatever the provider raised, the caller sees one clear answer
+            logger.warning("embedding review notes failed: %s", exc)
+            raise HTTPException(status_code=502, detail="The embedding model did not answer; try again") from exc
+        model = results[0].model
+        # Vectors from different models cannot be compared, so a change of model re-embeds the rest.
+        other = [n for n in notes if n not in stale and cached[n["id"]].model != model]
+        for start in range(0, len(other), 100):
+            results += await embedder.embed_batch([n["note"] for n in other[start:start + 100]])
+        for n, result in zip([*stale, *other], results, strict=True):
+            row = cached.get(n["id"])
+            if row is None:
+                row = cached[n["id"]] = ReviewNoteEmbeddingModel(id=str(uuid.uuid4()), user_id=token.user_id, unit_id=n["id"])
+                session.add(row)
+            row.note_hash, row.model, row.vector = hashes[n["id"]], result.model, pack_vector(result.embedding)
+        embedded = len(results)
+        await session.commit()
+    grouped = cluster_notes([unpack_vector(cached[n["id"]].vector) for n in notes], k=payload.k)
+    return {
+        "points": [{"id": n["id"], "x": xy[0], "y": xy[1], "cluster": label}
+                   for n, xy, label in zip(notes, grouped["xy"], grouped["labels"], strict=True)],
+        "clusters": [{"cluster": c, "size": grouped["labels"].count(c),
+                      "representatives": [notes[i]["id"] for i in grouped["representatives"][c]]}
+                     for c in range(grouped["k"])],
+        "k": grouped["k"], "silhouette": grouped["silhouette"], "weak": grouped["weak"],
+        "embedded": embedded, "notes": len(notes), "needed": MIN_NOTES_TO_CLUSTER,
+    }

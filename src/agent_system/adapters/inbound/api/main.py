@@ -34,7 +34,12 @@ from agent_system.adapters.inbound.api.routes import (
     research_router,
     tools_router,
 )
-from agent_system.adapters.outbound.telemetry.otel import instrument_database, setup_telemetry, shutdown_telemetry
+from agent_system.adapters.outbound.telemetry.otel import (
+    instrument_database,
+    setup_langsmith,
+    setup_telemetry,
+    shutdown_telemetry,
+)
 from agent_system.adapters.outbound.research.runner import (
     ResearchRunner,
     ResearchSettings,
@@ -174,6 +179,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Tracing and metrics, when a Collector endpoint is configured. Set up
     # before our own middleware is added so that middleware sits outside it.
     setup_telemetry(app, endpoint=settings.otel_exporter_otlp_endpoint, environment=settings.app_env)
+    # LangSmith gets the agent spans only, and only when a key is configured.
+    setup_langsmith(api_key=settings.langsmith_api_key, project=settings.langsmith_project,
+                    endpoint=settings.langsmith_endpoint, export_for=settings.langsmith_export_for)
 
     # Outermost of our middleware: every request, including ones CORS answers
     # itself, gets an ID and an access-log line.

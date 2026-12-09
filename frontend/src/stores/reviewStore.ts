@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
-import type { ReviewOrder, ReviewQueue, ReviewShow, ReviewSummary, ReviewUnit } from '../types';
+import type { ReviewOrder, ReviewQueue, ReviewShow, ReviewStep, ReviewSummary, ReviewUnit, TraceReview } from '../types';
 
 /** Trace review: the queue of the person's own conversations, the open one, and the failure-mode counts. */
 interface ReviewState {
@@ -13,6 +13,7 @@ interface ReviewState {
   summary: ReviewSummary | null;
   selectedId: string | null;
   detail: ReviewUnit | null;
+  step: ReviewStep; // which pass of the error analysis is on screen
   saving: boolean;
   error: string | null;
 
@@ -21,6 +22,9 @@ interface ReviewState {
   select: (id: string | null) => Promise<void>;
   save: (body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }, thenNext: boolean) => Promise<boolean>;
   renameMode: (old: string, next: string) => Promise<void>;
+  setStep: (step: ReviewStep) => void;
+  /** Save a review from a list row, without opening the conversation. */
+  saveFor: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }) => Promise<TraceReview | null | undefined>;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -35,6 +39,7 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
   summary: null,
   selectedId: null,
   detail: null,
+  step: 'read',
   saving: false,
   error: null,
 
@@ -94,6 +99,23 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
       return false;
     } finally {
       set({ saving: false });
+    }
+  },
+
+  setStep: (step) => {
+    set({ step, selectedId: null, detail: null });
+  },
+
+  saveFor: async (id, body) => {
+    try {
+      const { review } = await api.evals.saveReview(id, body);
+      const queue = get().queue;
+      if (queue) set({ queue: { ...queue, items: queue.items.map((item) => (item.id === id ? { ...item, review } : item)) }, error: null });
+      api.evals.reviewSummary().then((summary) => set({ summary })).catch(() => undefined);
+      return review;
+    } catch (e) {
+      set({ error: message(e) });
+      return undefined;
     }
   },
 

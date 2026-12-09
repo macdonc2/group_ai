@@ -57,6 +57,25 @@ class Settings(BaseSettings):
         description="OTLP/HTTP endpoint of an OpenTelemetry Collector, e.g. http://otel-collector:4318. Unset = no export",
     )
 
+    # LangSmith trace export (adapters/outbound/telemetry/otel.py). Off unless a key is set.
+    langsmith_api_key: str | None = Field(
+        default=None,
+        description="LangSmith API key. Unset = nothing is sent to LangSmith",
+    )
+    langsmith_project: str = Field(default="agent-app", description="LangSmith project the traces are filed under")
+    langsmith_endpoint: str = Field(
+        default="https://api.smith.langchain.com",
+        description="LangSmith API base URL (the EU and self-hosted instances have their own)",
+    )
+    langsmith_export_for: str = Field(
+        default="superusers",
+        description=(
+            "Whose agent runs are sent to LangSmith: 'superusers' (admins' own requests only) or 'all'. "
+            "The traces carry prompts, answers and tool results, so 'all' sends every user's conversations "
+            "to an outside service"
+        ),
+    )
+
     cors_allow_origins: str = Field(
         default="",
         description=(

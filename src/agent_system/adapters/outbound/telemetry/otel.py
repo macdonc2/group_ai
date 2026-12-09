@@ -16,18 +16,34 @@ laptop run exactly as before. When on:
 The app knows only "an OTLP endpoint". What happens next (sampling, removing
 prompt text, which backend) is the Collector's job, so it can change without
 a deploy of this service.
+
+**LangSmith** is a second, separate destination (`setup_langsmith`), off unless
+`LANGSMITH_API_KEY` is set. It receives only the agent spans (agent run, model
+request, tool call), which is what LangSmith draws as a run tree, and only for
+requests that were marked for export (`mark_for_langsmith`): by default an
+admin's own requests. Those spans carry the prompt, the answer and tool
+results in full, and they leave for an outside service, which is why the
+default is narrow and nothing is sent without a key.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 from typing import Any
 
+from opentelemetry.sdk.trace import SpanProcessor
+
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "agent-system-backend"
-_state: dict[str, Any] = {"enabled": False, "turns": None}
+_state: dict[str, Any] = {"enabled": False, "turns": None, "langsmith": None}
+
+AGENT_SCOPE = "pydantic-ai"  # the instrumentation scope pydantic-ai's spans are created under
+# Whether the work running in this context may be sent to LangSmith. Set where the caller is
+# identified; tasks started from there inherit it, anything else (startup, schedulers) does not.
+_langsmith_ok: contextvars.ContextVar[bool] = contextvars.ContextVar("langsmith_export", default=False)
 
 
 def telemetry_enabled() -> bool:
@@ -88,6 +104,75 @@ def setup_telemetry(app: Any, *, endpoint: str | None, environment: str) -> bool
     return True
 
 
+def setup_langsmith(*, api_key: str | None, project: str, endpoint: str, export_for: str = "superusers",
+                    exporter: Any = None) -> bool:
+    """Send agent spans to LangSmith over OTLP. Returns whether export is on.
+
+    `export_for="all"` sends every agent run; anything else sends only runs marked with
+    `mark_for_langsmith`. `exporter` replaces the network exporter (tests).
+    """
+    if not api_key and exporter is None:
+        return False
+    if _state["langsmith"] is not None:  # a second app in the same process (tests) reuses it
+        return True
+
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
+
+    from agent_system.adapters.outbound.telemetry.trace import install_llm_capture, tracer_provider
+
+    if exporter is None:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+        exporter = OTLPSpanExporter(
+            endpoint=f"{endpoint.rstrip('/')}/otel/v1/traces",
+            headers={"x-api-key": api_key, "Langsmith-Project": project},
+        )
+        inner: Any = BatchSpanProcessor(exporter)
+    else:
+        inner = SimpleSpanProcessor(exporter)
+    processor = LangSmithSpanFilter(inner, everyone=export_for.strip().lower() == "all")
+    tracer_provider().add_span_processor(processor)
+    install_llm_capture()
+    _state["langsmith"] = processor
+    logger.info("LangSmith export on", extra={"event": "langsmith_enabled", "project": project,
+                                              "export_for": "all" if processor.everyone else "superusers"})
+    return True
+
+
+def mark_for_langsmith(allowed: bool) -> None:
+    """Say whether agent runs started from the current context may be sent to LangSmith."""
+    _langsmith_ok.set(bool(allowed))
+
+
+class LangSmithSpanFilter(SpanProcessor):
+    """Passes on only agent spans, and only from contexts marked for export.
+
+    The decision is made when a span starts, in the context that starts it, and remembered by
+    span id until the span ends: a span may end in a different context from the one it began in.
+    """
+
+    def __init__(self, inner: Any, *, everyone: bool = False) -> None:
+        self.inner, self.everyone = inner, everyone
+        self._wanted: set[int] = set()
+
+    def on_start(self, span: Any, parent_context: Any = None) -> None:
+        scope = getattr(span, "instrumentation_scope", None)
+        if getattr(scope, "name", "") == AGENT_SCOPE and (self.everyone or _langsmith_ok.get()):
+            self._wanted.add(span.context.span_id)
+            self.inner.on_start(span, parent_context)
+
+    def on_end(self, span: Any) -> None:
+        if span.context.span_id in self._wanted:
+            self._wanted.discard(span.context.span_id)
+            self.inner.on_end(span)
+
+    def shutdown(self) -> None:
+        self.inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return bool(self.inner.force_flush(timeout_millis))
+
+
 def _instrument_app(app: Any) -> None:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
@@ -139,6 +224,11 @@ def current_trace_ids() -> tuple[str, str] | None:
 
 def shutdown_telemetry() -> None:
     """Flush what is buffered so the last requests before a restart aren't lost."""
+    if _state["langsmith"] is not None:
+        try:
+            _state["langsmith"].shutdown()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("langsmith shutdown: %s", exc)
     if not _state["enabled"]:
         return
     from opentelemetry import metrics, trace

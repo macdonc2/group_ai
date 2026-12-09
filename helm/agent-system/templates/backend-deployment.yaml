@@ -90,6 +90,13 @@ spec:
             {{- end }}
             - name: JEV_MODEL
               value: {{ .Values.env.JEV_MODEL | default "jev" | quote }}
+            # LangSmith trace export. Does nothing until the langsmith-secrets secret (below)
+            # holds LANGSMITH_API_KEY. "superusers" sends only admins' own agent runs; "all"
+            # sends every user's conversations to LangSmith.
+            - name: LANGSMITH_PROJECT
+              value: {{ .Values.env.LANGSMITH_PROJECT | default "agent-app" | quote }}
+            - name: LANGSMITH_EXPORT_FOR
+              value: {{ .Values.env.LANGSMITH_EXPORT_FOR | default "superusers" | quote }}
           
           envFrom:
             - secretRef:
@@ -97,6 +104,11 @@ spec:
             # Google Calendar OAuth credentials
             - secretRef:
                 name: google-calendar-secrets
+                optional: true
+            # LANGSMITH_API_KEY, kept apart from the app's own secret so it can be rotated or
+            # removed (which turns the export off) without touching anything else
+            - secretRef:
+                name: langsmith-secrets
                 optional: true
           
           resources:
