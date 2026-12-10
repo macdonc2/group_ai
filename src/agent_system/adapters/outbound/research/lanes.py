@@ -52,31 +52,73 @@ def _sources_block(sources: list[Source], with_snippets: bool = True) -> str:
     return "\n".join(lines)
 
 
+# -- system prompts -----------------------------------------------------------------------
+# Kept as constants so their wording is fingerprinted (llm/prompt_contracts.py). The parts in
+# braces are filled in per lane when the agent is built.
+
+QUERY_PLAN_PROMPT = (
+    "You plan search queries for a research assistant. Return a short list of "
+    "distinct, specific queries. {guidance}"
+)
+
+QUERY_PLAN_GUIDANCE = {
+    "academic": (
+        "Queries for arXiv and Semantic Scholar. Use the field's own terminology, "
+        "name the core methods, include one query for surveys/reviews and one for "
+        "the most recent work. No years, no quotes, no boolean operators."
+    ),
+    "practical": (
+        "Queries for the open web and GitHub aimed at practitioners: libraries, "
+        "frameworks, implementation guides, engineering blog posts, tutorials, "
+        "known pitfalls, production experience. One query should be GitHub-shaped "
+        "(a library or tool name plus what it does)."
+    ),
+    "empirical": (
+        "Queries that surface NUMBERS: benchmarks, leaderboards, reported results, "
+        "ablations, comparisons, error rates, speedups, costs. Use words like "
+        "benchmark, results, comparison, evaluation, performance."
+    ),
+}
+
+GAP_PLAN_PROMPT = (
+    "You are reviewing what the {lane} research lane has established so far. "
+    "Write a tight summary of the findings (5-8 sentences), then list the most "
+    "important GAPS: sub-questions the question needs answered that the findings "
+    "don't cover, conflicts that need a tie-breaker, and claims that rest on one "
+    "source. Then plan {n} NEW search queries aimed squarely at those gaps, "
+    "phrased for the same sources this lane uses. Never repeat ground already covered."
+)
+
+FINDINGS_PROMPT = (
+    "You are {role}. From the sources provided, extract findings that bear on the "
+    "research question. A finding is one claim in your own words, plus `evidence`: one "
+    "span copied character for character from ONE source (cite its id). The evidence is "
+    "checked by a program against the source text and a finding whose evidence is not an "
+    "exact quote is discarded, so never paraphrase, correct or tidy it; use ... to leave "
+    "words out. Prefer specific over general. Skip sources that are off-topic and list "
+    "them as dropped. 6-12 findings."
+)
+
+FINDINGS_ROLES = {
+    "academic": "an academic literature reviewer: precise about methods, datasets and what was actually shown",
+    "practical": "a senior engineer surveying how this is done in practice: tools, libraries, patterns, trade-offs, maturity, gotchas",
+    "empirical": "a meticulous analyst who only reports quantitative results and their conditions",
+}
+
+TABLES_PROMPT = (
+    "You extract quantitative results into small data tables for charting. Rules: "
+    "only numbers that appear in the source text (copy the span into `quote`); "
+    "one table per comparable set (same metric, same unit); 2-8 points per series; "
+    "x values are category labels (model names, methods, years) or numbers; give "
+    "a clear title, axis labels and unit; cite the source ids. If a source has no "
+    "usable numbers, skip it. Return at most 6 tables, best first."
+)
+
+
 async def _plan_queries(question: str, lane: Lane, deps: LaneDeps, n: int) -> list[str]:
-    guidance = {
-        "academic": (
-            "Queries for arXiv and Semantic Scholar. Use the field's own terminology, "
-            "name the core methods, include one query for surveys/reviews and one for "
-            "the most recent work. No years, no quotes, no boolean operators."
-        ),
-        "practical": (
-            "Queries for the open web and GitHub aimed at practitioners: libraries, "
-            "frameworks, implementation guides, engineering blog posts, tutorials, "
-            "known pitfalls, production experience. One query should be GitHub-shaped "
-            "(a library or tool name plus what it does)."
-        ),
-        "empirical": (
-            "Queries that surface NUMBERS: benchmarks, leaderboards, reported results, "
-            "ablations, comparisons, error rates, speedups, costs. Use words like "
-            "benchmark, results, comparison, evaluation, performance."
-        ),
-    }[lane]
     agent = make_agent(
         deps.fast_model, deps.api_key,
-        system_prompt=(
-            "You plan search queries for a research assistant. Return a short list of "
-            f"distinct, specific queries. {guidance}"
-        ),
+        system_prompt=QUERY_PLAN_PROMPT.format(guidance=QUERY_PLAN_GUIDANCE[lane]),
         output_type=QueryPlan,
     )
     result = await agent.run(f"Research question: {question}\n\nReturn {n} queries.")
@@ -87,14 +129,7 @@ async def _gap_plan(question: str, lane: Lane, findings: list[Finding], deps: La
     """Recursive step: condense what this lane knows, name the gaps, plan queries for them."""
     agent = make_agent(
         deps.strong_model, deps.api_key,
-        system_prompt=(
-            f"You are reviewing what the {lane} research lane has established so far. "
-            "Write a tight summary of the findings (5-8 sentences), then list the most "
-            "important GAPS: sub-questions the question needs answered that the findings "
-            "don't cover, conflicts that need a tie-breaker, and claims that rest on one "
-            f"source. Then plan {n} NEW search queries aimed squarely at those gaps, "
-            "phrased for the same sources this lane uses. Never repeat ground already covered."
-        ),
+        system_prompt=GAP_PLAN_PROMPT.format(lane=lane, n=n),
         output_type=GapPlan,
     )
     block = "\n".join(f"- ({f.source_id}) {f.claim}" for f in findings) or "(no findings yet)"
@@ -155,22 +190,9 @@ def verify_findings(findings: list[Finding], sources: list[Source]) -> tuple[lis
 
 async def _findings(question: str, lane: Lane, sources: list[Source], deps: LaneDeps,
                     report: Callable[[dict[str, Any]], None] | None = None) -> FindingsOut:
-    role = {
-        "academic": "an academic literature reviewer: precise about methods, datasets and what was actually shown",
-        "practical": "a senior engineer surveying how this is done in practice: tools, libraries, patterns, trade-offs, maturity, gotchas",
-        "empirical": "a meticulous analyst who only reports quantitative results and their conditions",
-    }[lane]
     agent = make_agent(
         deps.strong_model, deps.api_key,
-        system_prompt=(
-            f"You are {role}. From the sources provided, extract findings that bear on the "
-            "research question. A finding is one claim in your own words, plus `evidence`: one "
-            "span copied character for character from ONE source (cite its id). The evidence is "
-            "checked by a program against the source text and a finding whose evidence is not an "
-            "exact quote is discarded, so never paraphrase, correct or tidy it; use ... to leave "
-            "words out. Prefer specific over general. Skip sources that are off-topic and list "
-            "them as dropped. 6-12 findings."
-        ),
+        system_prompt=FINDINGS_PROMPT.format(role=FINDINGS_ROLES[lane]),
         output_type=FindingsOut,
     )
     prompt = f"Research question: {question}\n\nSources:\n{_sources_block(sources)}"
@@ -215,14 +237,7 @@ async def _emit_evidence_check(emit: Any, lane: Lane, checks: list[dict[str, Any
 async def _tables(question: str, sources: list[Source], deps: LaneDeps) -> list[DataTable]:
     agent = make_agent(
         deps.strong_model, deps.api_key,
-        system_prompt=(
-            "You extract quantitative results into small data tables for charting. Rules: "
-            "only numbers that appear in the source text (copy the span into `quote`); "
-            "one table per comparable set (same metric, same unit); 2-8 points per series; "
-            "x values are category labels (model names, methods, years) or numbers; give "
-            "a clear title, axis labels and unit; cite the source ids. If a source has no "
-            "usable numbers, skip it. Return at most 6 tables, best first."
-        ),
+        system_prompt=TABLES_PROMPT,
         output_type=TablesOut,
     )
     prompt = f"Research question: {question}\n\nSources:\n{_sources_block(sources)}"
