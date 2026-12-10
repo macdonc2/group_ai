@@ -365,6 +365,25 @@ def bind_trace(trace: TurnTrace | None, *, name: str = "turn", thread: str | Non
         _current_trace.reset(token)
 
 
+@lru_cache(maxsize=1)
+def _versions() -> dict[str, str]:
+    """Which build, prompt wording and tool wording a turn ran with, so turns can be filtered and
+    compared by version in the tracing backend. Missing values are left out."""
+    import os
+
+    out: dict[str, str] = {}
+    if os.environ.get("GIT_SHA"):
+        out["git_sha"] = os.environ["GIT_SHA"][:12]
+    try:
+        from agent_system.adapters.outbound.llm import prompt_contracts, tool_contracts
+
+        out["prompt_version"] = prompt_contracts.digest()
+        out["tool_version"] = tool_contracts.digest()
+    except Exception as exc:  # noqa: BLE001 - telemetry must never break a turn
+        logger.debug("reading prompt and tool versions failed: %s", exc)
+    return out
+
+
 def _close_turn(span: Any, name: str, thread: str | None, trace: TurnTrace) -> None:
     """End the turn's span with what was asked and what was answered, under the attribute names
     LangSmith reads as a run's input and output (its OpenTelemetry mapping; other backends just
@@ -380,6 +399,8 @@ def _close_turn(span: Any, name: str, thread: str | None, trace: TurnTrace) -> N
             span.set_attribute("langsmith.metadata.turn_error", _clip(trace.error, 500))
         if thread:
             span.set_attribute("langsmith.metadata.thread_id", thread)
+        for key, value in _versions().items():
+            span.set_attribute(f"langsmith.metadata.{key}", value)
         span.end()
     except Exception as exc:  # noqa: BLE001 - telemetry must never break a turn
         logger.debug("describing the turn span failed: %s", exc)
