@@ -142,7 +142,8 @@ class ResearchRunner:
         trace = TurnTrace()
         try:
             async with self._slots:
-                with bind_trace(trace, name="deep research", thread=f"research:{job_id}"):
+                with bind_trace(trace, name="deep research", thread=f"research:{job_id}",
+                                ends_with_block=True):
                     # The pipeline handles its own cancellation: on timeout it marks the job failed,
                     # emits job_failed and re-raises, which wait_for turns into TimeoutError here.
                     await asyncio.wait_for(self._run_pipeline(job_id, api_key, live, trace), timeout=self._job_timeout_s)
