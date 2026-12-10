@@ -90,6 +90,10 @@ kubectl logs deploy/agent-system-backend -n agent-system --since=1h | jq -c 'sel
 | `LOG_FORMAT` | `auto` | `json`, `text`, or `auto` (JSON when deployed) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Collector's OTLP/HTTP address. Unset means no export |
 | `APP_ENV` | `development` | `production` is implied when running in Kubernetes |
+| `LANGSMITH_API_KEY` | unset | Turns on export of agent traces to LangSmith. Unset means none are sent |
+| `LANGSMITH_PROJECT` | `agent-app` | LangSmith project the traces go to |
+| `LANGSMITH_ENDPOINT` | `https://api.smith.langchain.com` | LangSmith API address |
+| `LANGSMITH_EXPORT_FOR` | `superusers` | `superusers`: only an admin's own requests. `all`: every user's |
 
 ## Design decisions
 
@@ -150,6 +154,29 @@ So the workflow is: metrics say *that* something is wrong and for which route; t
 - **Pure ASGI middleware**, not `BaseHTTPMiddleware`, so streaming responses and WebSockets pass through unbuffered.
 - **One tracer provider.** The LLM capture and the exporter share it, so agent spans are children of the HTTP span rather than a separate trace.
 
+## LangSmith
+
+Agent traces can also be sent to LangSmith, for reading turns as run trees and conversations as threads. It is separate from the OTLP export above and works without it. It is off unless `LANGSMITH_API_KEY` is set; in the cluster the key comes from an optional secret, `langsmith-secrets`.
+
+**What is sent.** Only agent work: the agent, model-call and tool spans that pydantic-ai creates, and one span per turn that this app creates. HTTP and SQL spans are never sent. Because these spans carry prompts and replies, export is limited by default to requests made by a superuser; other users' turns stay in the app. Eval runs are not sent.
+
+**One trace per turn.** `bind_trace` (`telemetry/trace.py`) opens a span for the whole turn, named after the feature (`chat`, `journal`, `recipes`, `graph question`, `deep research`). Agent runs nest under it and are named after their agent. The turn's span carries:
+
+| On the top run | From |
+|---|---|
+| Input | the person's message |
+| Output | the reply they saw, or the stand-in reply when a turn was cut short |
+| `thread_id` | the conversation id, also set on every nested run; LangSmith's Threads view groups turns by it |
+| `prompt_version`, `tool_version`, `git_sha` | the wording and build the turn ran with ([prompts.md](prompts.md#versioning)) |
+| `turn_error` | why the turn stopped, when it did not end normally |
+
+Two details that are easy to get wrong:
+
+- **The reply is recorded after the turn's code block ends.** Every route calls `trace.finish(response=...)` once the engine has returned. So the turn's span stays open when its block exits and `finish()` closes it; ending it with the block sent an empty output. A caller that never calls `finish()` passes `ends_with_block=True` (deep research does).
+- **The top span is marked as a root.** Its real parent is the HTTP request span, which is not sent, and LangSmith drops a span whose parent it never received.
+
+Not checked: running the general OTLP export and LangSmith at the same time against a real backend.
+
 ## Uptime check and alerts
 
 Production has no metrics service (see the next section for why), so alerting is built from two things that cost nothing: the turn records the app already stores, and a scheduled GitHub Actions workflow.
@@ -179,7 +206,7 @@ one GitHub issue labelled `prod-alert`, assigned to the repository owner
 | `spend_hour` | Model spend in the last hour is over $5 | `ALERT_SPEND_HOUR_USD` (0 = off) |
 | `spend_day` | Model spend in the last 24 hours is over $20 | `ALERT_SPEND_DAY_USD` (0 = off) |
 
-**Which build made a turn.** Each saved trace carries `build`: the deployed commit (`GIT_SHA`) and one digest over the wording of every tool the model was offered ([Tool wording](ci.md#tool-wording)). Turns from before and after a change can be told apart without matching timestamps to deploys. Traces saved before 2026-12-04 have no `build`.
+**Which build made a turn.** Each saved trace carries `build`: the deployed commit (`GIT_SHA`), one digest over the wording of every tool the model was offered ([Tool wording](ci.md#tool-wording)) and, since 2026-12-10, one over the wording of every system prompt ([Prompt wording](ci.md#prompt-wording), [prompts.md](prompts.md#versioning)). Turns from before and after a change can be told apart without matching timestamps to deploys. Traces saved before 2026-12-04 have no `build`.
 
 **Answering, but badly: the per-turn checks.** The rules above look at how a turn ended. They cannot see an agent that answers every time and answers badly, such as a search provider returning nothing. So every turn is also checked in code when its trace is saved (`evals/turn_checks.py`), and the result is stored in `turn_checks`: one row per turn with its flags (`turn_error`, `tool_failed`, `search_empty`, `search_ungrounded`) and the counts needed for rates. No model is called. Turns stored before the checks existed are checked once at startup, keeping their own dates.
 

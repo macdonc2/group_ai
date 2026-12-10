@@ -28,6 +28,8 @@
   "persona/mean_gene": "31a79d6667df",
   "persona/ultimate_warrior": "4125858b1d88",
   "recipes/agent": "bc9cbd7ff49d",
+  "recipes/house_voice": "e71501033dd3",
+  "recipes/ring_rules": "e1a1988759d8",
   "research/findings": "edbaa940452b",
   "research/findings_roles": "adb1017cced8",
   "research/gap_plan": "49e58f91654b",
@@ -35,6 +37,7 @@
   "research/query_plan": "a8a2b8010ea1",
   "research/query_plan_guidance": "5fc2652cae22",
   "research/report": "0ea8639e0078",
+  "research/report_persona_rules": "197fecac66bc",
   "research/synthesis": "7d6b33a02f83",
   "research/tables": "99abf175f3ca"
 }

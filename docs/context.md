@@ -2,6 +2,8 @@
 
 What a model is given decides what it says. This app already typed what the model **returns** (intent, plans, extractions are Pydantic models). This document covers the other direction: what the model is **given**.
 
+For the whole picture of what a model call is made of, including fixed instructions, history and versioning, see [prompts.md](prompts.md).
+
 The rule: text does not go into a prompt as a loose string or an untyped dictionary. It becomes a `Passage` first, the rules are applied in code, and only then is it rendered. Everything is in `adapters/outbound/llm/context.py`.
 
 ## The pieces

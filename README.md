@@ -1127,6 +1127,7 @@ Two sets of docs ship with this repository:
 
 - **This README** is the engineering account: architecture, the agent roster, the two chat engines (FSM and tool loop), memory, API reference and setup.
 - **[docs/graph-explorer.md](docs/graph-explorer.md)** covers the graph explorer and its agent: architecture, tools, design decisions, evals and API.
+- **[docs/prompts.md](docs/prompts.md)** covers the prompts: the patterns they follow, the list of every system prompt, how wording is versioned and tied to turns and eval runs, and what goes into a prompt each turn.
 - **[docs/context.md](docs/context.md)** covers validated context: the `Passage` model, the rules applied in code before text reaches a prompt, what is covered so far, and the check of a reply's links.
 - **[docs/journal.md](docs/journal.md)** covers the journal: storage, how entries reach memory, the journal agent, calendar suggestions, access control and known limits.
 - **[docs/evals.md](docs/evals.md)** is the reference for the eval harness and turn tracing: architecture diagrams, design trade-offs, suites, scorers, rubrics, judges, statistics, grader checks, the Evals tab, configuration, storage and API, with worked examples.
