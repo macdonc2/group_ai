@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from opentelemetry import trace as otel_trace
+
 logger = logging.getLogger(__name__)
 
 TRACE_VERSION = 1
@@ -171,6 +173,9 @@ class TurnTrace:
     error: str | None = None
     error_cause: str | None = None  # why the model provider refused, when it did (llm/failures.py)
     total_ms: float | None = None
+    # the open span that stands for this turn, kept until finish() when the block that opened
+    # it ended first (bind_trace)
+    _turn: Any = field(default=None, repr=False, compare=False)
 
     # -- clock ------------------------------------------------------------
     def now_ms(self) -> float:
@@ -192,6 +197,9 @@ class TurnTrace:
             self.response = response
         if error is not None:
             self.error = error
+        if self._turn is not None:
+            turn, self._turn = self._turn, None
+            _close_turn(*turn, self)
 
     @property
     def current_seq(self) -> int | None:
@@ -323,13 +331,19 @@ def current_thread() -> str | None:
 
 
 @contextmanager
-def bind_trace(trace: TurnTrace | None, *, name: str = "turn", thread: str | None = None) -> Iterator[TurnTrace | None]:
+def bind_trace(trace: TurnTrace | None, *, name: str = "turn", thread: str | None = None,
+               ends_with_block: bool = False) -> Iterator[TurnTrace | None]:
     """Bind `trace` for the block, and open one span that stands for the whole turn.
 
     Every agent, model and tool span made inside the block nests under that span, so a tracing
     backend shows the turn as one trace: what was asked on top, the steps inside, the reply at
     the end. `name` says which feature the turn belongs to ("chat", "journal"); `thread` is the
     conversation it is part of, which lets a backend line the turns of a conversation up.
+
+    The span must carry the reply, and callers record the reply with `trace.finish()` *after*
+    this block (also when the block was cut short by a time limit and a stand-in reply is
+    written). So if the trace is not finished when the block ends, the span stays open and
+    `finish()` closes it. A caller that never calls `finish()` passes `ends_with_block=True`.
     """
     token = _current_trace.set(trace)
     thread_token = _current_thread.set(thread)
@@ -337,20 +351,27 @@ def bind_trace(trace: TurnTrace | None, *, name: str = "turn", thread: str | Non
         if trace is None:
             yield trace
             return
-        with tracer_provider().get_tracer(TURN_SCOPE).start_as_current_span(name) as span:
-            try:
+        span = tracer_provider().get_tracer(TURN_SCOPE).start_span(name)
+        try:
+            with otel_trace.use_span(span, end_on_exit=False, record_exception=False, set_status_on_exception=False):
                 yield trace
-            finally:
-                _describe_turn(span, trace, name, thread)
+        finally:
+            if ends_with_block or trace.total_ms is not None:
+                _close_turn(span, name, thread, trace)
+            else:
+                trace._turn = (span, name, thread)
     finally:
         _current_thread.reset(thread_token)
         _current_trace.reset(token)
 
 
-def _describe_turn(span: Any, trace: TurnTrace, name: str, thread: str | None) -> None:
-    """What was asked and what was answered, under the attribute names LangSmith reads as a
-    run's input and output (its OpenTelemetry mapping; other backends just show them)."""
+def _close_turn(span: Any, name: str, thread: str | None, trace: TurnTrace) -> None:
+    """End the turn's span with what was asked and what was answered, under the attribute names
+    LangSmith reads as a run's input and output (its OpenTelemetry mapping; other backends just
+    show them)."""
     try:
+        if not span.is_recording():
+            return
         span.set_attribute("langsmith.span.kind", "chain")
         span.set_attribute("langsmith.trace.name", name)
         span.set_attribute("gen_ai.prompt", _clip(trace.user_input or "", 20000))
@@ -359,6 +380,7 @@ def _describe_turn(span: Any, trace: TurnTrace, name: str, thread: str | None) -
             span.set_attribute("langsmith.metadata.turn_error", _clip(trace.error, 500))
         if thread:
             span.set_attribute("langsmith.metadata.thread_id", thread)
+        span.end()
     except Exception as exc:  # noqa: BLE001 - telemetry must never break a turn
         logger.debug("describing the turn span failed: %s", exc)
 

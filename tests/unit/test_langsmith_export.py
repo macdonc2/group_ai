@@ -219,3 +219,90 @@ def test_binding_no_trace_opens_no_turn_and_an_unmarked_turn_sends_nothing(turn_
         assert current_trace() is None
     _run(work)
     assert exporter.get_finished_spans() == ()
+
+
+def test_a_reply_recorded_after_the_block_still_lands_on_the_turn(turn_world):
+    """Every route calls finish() after its bind_trace block; the reply must not be lost."""
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace
+
+    _, exporter = turn_world
+
+    def turn():
+        mark_for_langsmith(True)
+        trace = TurnTrace(user_input="where am I?")
+        with bind_trace(trace, name="chat", thread="conv-2"):
+            pass
+        assert exporter.get_finished_spans() == ()          # still open: no reply yet
+        trace.finish(response="at the market")
+        trace.finish(response="at the market")              # a second finish changes nothing
+    _run(turn)
+    (top,) = exporter.get_finished_spans()
+    assert top.attributes["gen_ai.completion"] == "at the market"
+    assert top.attributes["gen_ai.prompt"] == "where am I?"
+
+
+def test_a_turn_cut_short_reports_the_stand_in_reply_written_afterwards(turn_world):
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace
+
+    _, exporter = turn_world
+
+    def turn():
+        mark_for_langsmith(True)
+        trace = TurnTrace(user_input="do everything")
+
+        def cut_short():
+            with bind_trace(trace, name="chat"):
+                raise TimeoutError
+
+        with pytest.raises(TimeoutError):
+            cut_short()
+        trace.finish(response="That took too long, so I stopped.", error="timeout")
+    _run(turn)
+    (top,) = exporter.get_finished_spans()
+    assert top.attributes["gen_ai.completion"] == "That took too long, so I stopped."
+    assert top.attributes["langsmith.metadata.turn_error"] == "timeout"
+
+
+def test_a_caller_that_never_finishes_can_end_the_turn_with_the_block(turn_world):
+    from agent_system.adapters.outbound.telemetry.trace import TurnTrace, bind_trace
+
+    _, exporter = turn_world
+
+    def turn():
+        mark_for_langsmith(True)
+        with bind_trace(TurnTrace(user_input="research this"), name="deep research", ends_with_block=True):
+            pass
+    _run(turn)
+    assert len(exporter.get_finished_spans()) == 1
+
+
+async def test_a_real_chat_turn_puts_the_reply_the_user_saw_on_the_turn(turn_world, monkeypatch):
+    """Through the real turn entry point: the reply is recorded after the engine returns."""
+    from agent_system.adapters.outbound.fsm import nodes, workflow
+    from agent_system.adapters.outbound.fsm.state import AgentDependencies, WorkflowState
+    from agent_system.domain.entities import Conversation, User
+
+    _, exporter = turn_world
+
+    async def reply_then_hang(self, ctx):
+        ctx.state.response = "Here is your answer."
+        await asyncio.sleep(5)
+
+    async def on_event(event_type, node, message, data):
+        pass
+
+    monkeypatch.setattr(nodes.AnalyzeIntent, "run", reply_then_hang)
+    user = User.create(email="turn@example.com", hashed_password="x")
+    state = WorkflowState(user=user, conversation=Conversation.create(user_id=user.id))
+    deps = AgentDependencies(llm_port=None, user_repository=None, conversation_repository=None, plan_repository=None,
+                             knowledge_graph_port=None, event_callback=on_event, chat_engine="fsm", turn_timeout_s=0.05)
+    mark_for_langsmith(True)
+    try:
+        result = await workflow.run_agent_workflow("hello", state, deps)
+    finally:
+        mark_for_langsmith(False)
+
+    (top,) = [s for s in exporter.get_finished_spans() if s.name == "chat"]
+    assert top.attributes["gen_ai.prompt"] == "hello"
+    assert top.attributes["gen_ai.completion"] == result.response == "Here is your answer."
+    assert top.attributes["langsmith.metadata.thread_id"] == str(state.conversation.id)
