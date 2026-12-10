@@ -162,9 +162,8 @@ The overall hash is stored on every saved turn (`stamp.prompts`), sent to LangSm
 `prompt_version` on the turn, and the per-prompt hashes are stored with every eval run, so a
 comparison of two runs names the prompts that differed (`changed_prompts`).
 
-Not covered: text assembled per turn (date, stored notes, history, tool results), the eval
-judge's prompt, and seven prompts still written inline where they are used (six in deep
-research, one for the event listing).
+Not covered: text assembled per turn (date, stored notes, history, tool results) and the eval
+judge's prompt.
 
 ## Live evals
 

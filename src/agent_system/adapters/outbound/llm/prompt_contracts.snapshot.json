@@ -1,6 +1,8 @@
 {
   "chat/title": "f4c2afcbbf9e",
   "fsm/coordinator": "86783b9374c7",
+  "fsm/event_listing": "f0b9e90e310b",
+  "fsm/event_listing_task": "fd04837b07e8",
   "fsm/intent": "0c4fc7a94d5e",
   "fsm/knowledge": "018fddba995d",
   "fsm/planning": "9f680f3182f4",
@@ -26,5 +28,13 @@
   "persona/mean_gene": "31a79d6667df",
   "persona/ultimate_warrior": "4125858b1d88",
   "recipes/agent": "bc9cbd7ff49d",
-  "research/narration": "48b1b11cddbc"
+  "research/findings": "edbaa940452b",
+  "research/findings_roles": "adb1017cced8",
+  "research/gap_plan": "49e58f91654b",
+  "research/narration": "48b1b11cddbc",
+  "research/query_plan": "a8a2b8010ea1",
+  "research/query_plan_guidance": "5fc2652cae22",
+  "research/report": "0ea8639e0078",
+  "research/synthesis": "7d6b33a02f83",
+  "research/tables": "99abf175f3ca"
 }

@@ -22,6 +22,31 @@ SECTION_ORDER = [
     "Open Questions",
 ]
 
+# System prompts, kept as constants so their wording is fingerprinted (llm/prompt_contracts.py).
+SYNTHESIS_PROMPT = (
+    "You are the editor integrating three research lanes (academic literature, "
+    "practitioner/software experience, empirical numbers) into one coherent story. "
+    "Be concrete. Note where lanes agree, where they conflict, and what nobody has "
+    "answered. Plan sections in this order and with these exact headings: "
+    + "; ".join(SECTION_ORDER)
+    + ". Choose which extracted tables deserve a chart (ordinals from the T-list), "
+    "best first, at most 4, only tables with real comparative signal."
+)
+
+# A persona's report voice is appended to this when the writer is built.
+REPORT_PROMPT = (
+    "You write research overviews in the alphaXiv house style: an explanatory, "
+    "accessible academic register for a technically literate reader who is new to "
+    "the specific topic. Paragraphs of 4-6 sentences. Precise but never padded. "
+    "Use markdown: `# Title`, a `**TL;DR**` paragraph, then `##` sections with the "
+    "headings given, in order. Cite with bracketed numbers like [3] immediately after "
+    "the claim they support; never invent a citation and never cite a number that "
+    "is not in the list. Place each figure token exactly once, on its own line, in "
+    "the section it belongs to, and refer to it in the prose ('Figure 2 shows…'). "
+    "Do not write a References section; it is appended for you. "
+    "Do not use tables. Equations are fine in LaTeX ($…$) when they clarify."
+)
+
 
 def number_sources(results: dict[Lane, LaneResult]) -> tuple[list[Source], dict[str, int]]:
     """Cited sources get reference numbers in lane order; uncited ones are dropped."""
@@ -76,15 +101,7 @@ async def synthesize(
 ) -> Synthesis:
     agent = make_agent(
         model, api_key,
-        system_prompt=(
-            "You are the editor integrating three research lanes (academic literature, "
-            "practitioner/software experience, empirical numbers) into one coherent story. "
-            "Be concrete. Note where lanes agree, where they conflict, and what nobody has "
-            "answered. Plan sections in this order and with these exact headings: "
-            + "; ".join(SECTION_ORDER)
-            + ". Choose which extracted tables deserve a chart (ordinals from the T-list), "
-            "best first, at most 4, only tables with real comparative signal."
-        ),
+        system_prompt=SYNTHESIS_PROMPT,
         output_type=Synthesis,
     )
     prompt = (
@@ -152,18 +169,7 @@ async def write_report(
     )
     agent = make_agent(
         model, api_key,
-        system_prompt=(
-            "You write research overviews in the alphaXiv house style: an explanatory, "
-            "accessible academic register for a technically literate reader who is new to "
-            "the specific topic. Paragraphs of 4-6 sentences. Precise but never padded. "
-            "Use markdown: `# Title`, a `**TL;DR**` paragraph, then `##` sections with the "
-            "headings given, in order. Cite with bracketed numbers like [3] immediately after "
-            "the claim they support; never invent a citation and never cite a number that "
-            "is not in the list. Place each figure token exactly once, on its own line, in "
-            "the section it belongs to, and refer to it in the prose ('Figure 2 shows…'). "
-            "Do not write a References section; it is appended for you. "
-            "Do not use tables. Equations are fine in LaTeX ($…$) when they clarify."
-        ) + report_persona_suffix(persona),
+        system_prompt=REPORT_PROMPT + report_persona_suffix(persona),
     )
     prompt = (
         f"Research question: {question}\n\nTitle: {synthesis.title}\nTL;DR: {synthesis.tldr}\n\n"

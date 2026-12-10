@@ -14,9 +14,7 @@ change can be noticed, named and tied to a run:
 
 What is covered: the fixed text of every system prompt in the app, and each persona's rules
 and voice bank. What is not: text assembled per turn (the date, stored notes, history, tool
-results, the random hand a persona draws), seven prompts still written inline where they are
-used (six in `research/lanes.py` and `research/writer.py`, one in `fsm/nodes.py` for the event
-listing; lift each into a constant and list it here to cover it), the eval judge's prompt (rulebook, not app; see
+results, the random hand a persona draws), the eval judge's prompt (rulebook, not app; see
 `evals/provenance.py`), and what the model does with any of it.
 
 A new prompt goes in `PROMPTS`. A unit test finds prompt constants that are not listed.
@@ -61,6 +59,16 @@ PROMPTS: dict[str, tuple[str, str]] = {
     "groups/social_matching": (f"{_LLM}.group_summarizer", "SOCIAL_MATCHING_PROMPT"),
     "chat/title": (f"{_LLM}.title_generator", "TITLE_SYSTEM_PROMPT"),
     "research/narration": ("agent_system.adapters.outbound.research.narration", "INSTRUCTIONS"),
+    "research/query_plan": ("agent_system.adapters.outbound.research.lanes", "QUERY_PLAN_PROMPT"),
+    "research/query_plan_guidance": ("agent_system.adapters.outbound.research.lanes", "QUERY_PLAN_GUIDANCE"),
+    "research/gap_plan": ("agent_system.adapters.outbound.research.lanes", "GAP_PLAN_PROMPT"),
+    "research/findings": ("agent_system.adapters.outbound.research.lanes", "FINDINGS_PROMPT"),
+    "research/findings_roles": ("agent_system.adapters.outbound.research.lanes", "FINDINGS_ROLES"),
+    "research/tables": ("agent_system.adapters.outbound.research.lanes", "TABLES_PROMPT"),
+    "research/synthesis": ("agent_system.adapters.outbound.research.writer", "SYNTHESIS_PROMPT"),
+    "research/report": ("agent_system.adapters.outbound.research.writer", "REPORT_PROMPT"),
+    "fsm/event_listing": ("agent_system.adapters.outbound.fsm.nodes", "EVENT_LISTING_PROMPT"),
+    "fsm/event_listing_task": ("agent_system.adapters.outbound.fsm.nodes", "EVENT_LISTING_TASK_PROMPT"),
 }
 
 

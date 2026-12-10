@@ -37,9 +37,11 @@ def test_a_reworded_prompt_gets_a_different_digest(monkeypatch):
 
 def _prompt_constants() -> set[tuple[str, str]]:
     """(module, name) of every module-level prompt constant, where it is defined."""
-    listed_text = {getattr(importlib.import_module(m), a) for m, a in prompt_contracts.PROMPTS.values()}
+    listed_text = {v for m, a in prompt_contracts.PROMPTS.values()
+                   if isinstance(v := getattr(importlib.import_module(m), a), str)}
     found = set()
-    for package in ("agent_system.adapters.outbound.llm", "agent_system.adapters.outbound.research"):
+    for package in ("agent_system.adapters.outbound.llm", "agent_system.adapters.outbound.research",
+                    "agent_system.adapters.outbound.fsm"):
         for info in pkgutil.iter_modules(importlib.import_module(package).__path__):
             module = importlib.import_module(f"{package}.{info.name}")
             for attr, value in vars(module).items():
