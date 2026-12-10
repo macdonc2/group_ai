@@ -17,7 +17,9 @@ and voice bank. What is not: text assembled per turn (the date, stored notes, hi
 results, the random hand a persona draws), the eval judge's prompt (rulebook, not app; see
 `evals/provenance.py`), and what the model does with any of it.
 
-A new prompt goes in `PROMPTS`. A unit test finds prompt constants that are not listed.
+A new prompt goes in `PROMPTS`. A unit test finds constants named `...PROMPT...` or
+`...INSTRUCTIONS...` that are not listed. It cannot find prompt text under another name (a
+voice or a rules block appended by an instructions function), so list those by hand.
 """
 
 from __future__ import annotations
@@ -54,6 +56,8 @@ PROMPTS: dict[str, tuple[str, str]] = {
     "journal/agent": (f"{_LLM}.journal_agent", "INSTRUCTIONS"),
     "journal/suggestion": (f"{_LLM}.journal_memory", "SUGGESTION_PROMPT"),
     "recipes/agent": (f"{_LLM}.recipe_agent", "INSTRUCTIONS"),
+    "recipes/house_voice": (f"{_LLM}.recipe_agent", "_HOUSE_VOICE"),
+    "recipes/ring_rules": (f"{_LLM}.recipe_agent", "_RING_RULES"),
     "graph/agent": (f"{_LLM}.graph_agent", "INSTRUCTIONS"),
     "groups/summary": (f"{_LLM}.group_summarizer", "GROUP_SUMMARY_PROMPT"),
     "groups/social_matching": (f"{_LLM}.group_summarizer", "SOCIAL_MATCHING_PROMPT"),
@@ -67,6 +71,7 @@ PROMPTS: dict[str, tuple[str, str]] = {
     "research/tables": ("agent_system.adapters.outbound.research.lanes", "TABLES_PROMPT"),
     "research/synthesis": ("agent_system.adapters.outbound.research.writer", "SYNTHESIS_PROMPT"),
     "research/report": ("agent_system.adapters.outbound.research.writer", "REPORT_PROMPT"),
+    "research/report_persona_rules": (f"{_LLM}.personas", "_REPORT_COMMON"),
     "fsm/event_listing": ("agent_system.adapters.outbound.fsm.nodes", "EVENT_LISTING_PROMPT"),
     "fsm/event_listing_task": ("agent_system.adapters.outbound.fsm.nodes", "EVENT_LISTING_TASK_PROMPT"),
 }

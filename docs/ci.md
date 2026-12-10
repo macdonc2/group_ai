@@ -156,7 +156,9 @@ per prompt and per persona, committed in `prompt_contracts.snapshot.json`, and a
 that fails when one differs. The steps are the same: run the suites that cover the feature
 whose prompt changed, then `python scripts/prompt_contracts.py --update` and commit the
 snapshot with the change. A second test fails when a module defines a prompt constant that is
-not listed in `PROMPTS`, so a new prompt cannot go unversioned.
+not listed in `PROMPTS`. It goes by the constant's name (`...PROMPT...` or `...INSTRUCTIONS...`),
+so prompt text under another name has to be listed by hand. The patterns the prompts follow and the
+full list are in [prompts.md](prompts.md).
 
 The overall hash is stored on every saved turn (`stamp.prompts`), sent to LangSmith as
 `prompt_version` on the turn, and the per-prompt hashes are stored with every eval run, so a
