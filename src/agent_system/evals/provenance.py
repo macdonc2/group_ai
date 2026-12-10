@@ -27,7 +27,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_system.adapters.outbound.llm import tool_contracts
+from agent_system.adapters.outbound.llm import prompt_contracts, tool_contracts
 from agent_system.evals.schema import Suite
 
 NOTES_ONLY = {"description", "reference_reply", "allow_do_nothing", "incident", "tags"}
@@ -59,6 +59,7 @@ def fingerprint(suite: Suite) -> dict[str, Any]:
         "scoring": _digest({"settings": settings, "scorers": _SCORERS.read_text()}),
         "rubrics": rubrics,
         "tools": tool_contracts.contracts(),
+        "prompts": prompt_contracts.contracts(),
     }
 
 
@@ -109,7 +110,7 @@ def compare(a: dict[str, Any] | None, b: dict[str, Any] | None, shared_cases: li
     """
     if not a or not b:
         return {"comparable": None, "known": False, "changed_cases": [], "scoring_changed": None,
-                "changed_rubrics": [], "changed_tools": None,
+                "changed_rubrics": [], "changed_tools": None, "changed_prompts": None,
                 "note": "At least one of these runs was recorded before fingerprints, so it is not known "
                         "whether the cases or the scoring changed between them."}
     ca, cb = a.get("cases") or {}, b.get("cases") or {}
@@ -140,5 +141,14 @@ def compare(a: dict[str, Any] | None, b: dict[str, Any] | None, shared_cases: li
             note += (f" The model was told something different about {len(tools)} tool{'s' if len(tools) != 1 else ''} "
                      f"({', '.join(tools[:8])}{', ...' if len(tools) > 8 else ''}); that is a change to the app and a "
                      "likely cause of any difference.")
+    # System prompts are the app under test in the same way, and are reported the same way.
+    prompts = None
+    if "prompts" in a and "prompts" in b:
+        diff = prompt_contracts.changed(a["prompts"], b["prompts"])
+        prompts = sorted(diff["reworded"] + diff["added"] + diff["removed"])
+        if prompts:
+            note += (f" {len(prompts)} system prompt{'s' if len(prompts) != 1 else ''} differed "
+                     f"({', '.join(prompts[:8])}{', ...' if len(prompts) > 8 else ''}); that is a change to the app "
+                     "and a likely cause of any difference.")
     return {"comparable": not parts, "known": True, "changed_cases": changed, "scoring_changed": scoring,
-            "changed_rubrics": rubrics, "changed_tools": tools, "note": note}
+            "changed_rubrics": rubrics, "changed_tools": tools, "changed_prompts": prompts, "note": note}

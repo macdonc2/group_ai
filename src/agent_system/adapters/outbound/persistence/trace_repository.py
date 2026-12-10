@@ -70,17 +70,24 @@ def turn_outcome(error: str | None) -> str:
 
 
 def build_stamp() -> dict[str, Any]:
-    """Which build produced a turn: the deployed commit and the wording of the tools it offered.
+    """Which build produced a turn: the deployed commit, the wording of the tools it offered and
+    the wording of the system prompts.
 
     Stored inside each trace so a bad turn can be tied to the version that made it, and turns
     from before and after a change can be told apart without matching timestamps to deploys.
     Never raises; a value that cannot be read is None.
     """
-    stamp: dict[str, Any] = {"git_sha": os.environ.get("GIT_SHA") or None, "tools": None}
+    stamp: dict[str, Any] = {"git_sha": os.environ.get("GIT_SHA") or None, "tools": None, "prompts": None}
     try:
         from agent_system.adapters.outbound.llm import tool_contracts
 
         stamp["tools"] = tool_contracts.digest()
+    except Exception:  # noqa: BLE001 - a stamp must never cost a turn
+        pass
+    try:
+        from agent_system.adapters.outbound.llm import prompt_contracts
+
+        stamp["prompts"] = prompt_contracts.digest()
     except Exception:  # noqa: BLE001 - a stamp must never cost a turn
         pass
     return stamp

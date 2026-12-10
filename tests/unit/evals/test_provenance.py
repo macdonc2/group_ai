@@ -89,3 +89,22 @@ def test_an_edited_case_starts_a_fresh_history() -> None:
     out = provenance.case_history(newest_first, min_runs=2)
     assert out["runs_counted"] == {"a": 2}          # stops at the first older run where the case differed
     assert out["always_pass"] == ["a"]
+
+
+def test_a_reworded_system_prompt_is_named_and_does_not_make_the_runs_unfair():
+    a = provenance.fingerprint(suite())
+    b = {**a, "prompts": {**a["prompts"], "loop/chat": "000000000000"}}
+    out = provenance.compare(a, b)
+    assert out["changed_prompts"] == ["loop/chat"]
+    assert out["comparable"] is True
+    assert "1 system prompt differed (loop/chat)" in out["note"]
+    assert provenance.compare(a, a)["changed_prompts"] == []
+    before = {k: v for k, v in a.items() if k != "prompts"}
+    assert provenance.compare(before, a)["changed_prompts"] is None            # unknown, not unchanged
+
+
+def test_a_saved_turn_is_stamped_with_the_prompt_wording():
+    from agent_system.adapters.outbound.llm import prompt_contracts
+    from agent_system.adapters.outbound.persistence.trace_repository import build_stamp
+
+    assert build_stamp()["prompts"] == prompt_contracts.digest()

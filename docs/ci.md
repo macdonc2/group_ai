@@ -149,6 +149,23 @@ The test does not judge the change. It makes the change a deliberate step:
 A library upgrade that changes how argument schemas are generated also trips it. That is
 correct: the model is being sent something different.
 
+### Prompt wording
+
+System prompts get the same treatment (`adapters/outbound/llm/prompt_contracts.py`): one hash
+per prompt and per persona, committed in `prompt_contracts.snapshot.json`, and a unit test
+that fails when one differs. The steps are the same: run the suites that cover the feature
+whose prompt changed, then `python scripts/prompt_contracts.py --update` and commit the
+snapshot with the change. A second test fails when a module defines a prompt constant that is
+not listed in `PROMPTS`, so a new prompt cannot go unversioned.
+
+The overall hash is stored on every saved turn (`stamp.prompts`), sent to LangSmith as
+`prompt_version` on the turn, and the per-prompt hashes are stored with every eval run, so a
+comparison of two runs names the prompts that differed (`changed_prompts`).
+
+Not covered: text assembled per turn (date, stored notes, history, tool results), the eval
+judge's prompt, and seven prompts still written inline where they are used (six in deep
+research, one for the event listing).
+
 ## Live evals
 
 `evals.yml` runs the eval harness ([evals.md](evals.md)) against the real
