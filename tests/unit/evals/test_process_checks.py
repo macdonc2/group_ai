@@ -10,7 +10,12 @@ from agent_system.adapters.outbound.llm import tools
 from agent_system.evals import tool_faults as faults
 from agent_system.evals.grader_check import check_suite
 from agent_system.evals.schema import EvalCase, load_suite
-from agent_system.evals.scorers import score_max_calls, score_tool_order, score_writes
+from agent_system.evals.scorers import (
+    score_max_calls,
+    score_min_calls,
+    score_tool_order,
+    score_writes,
+)
 from agent_system.evals.world_fixture import WriteLedger, calendar_writer, world_tools
 
 pytestmark = pytest.mark.unit
@@ -280,3 +285,12 @@ def test_a_read_sees_written_events_inside_its_window_only():
     assert [e["title"] for e in january if not e["is_all_day"] or e["title"] == "Trip"] == ["Trip"]
     chicago = written_events(ledger, "America/Chicago", datetime(2026, 12, 4), datetime(2026, 12, 11), now=now)
     assert chicago[0]["start_datetime"] == datetime(2026, 12, 6, 1, 0)    # 7pm in Chicago is 1am UTC the next day
+
+
+def test_min_calls_needs_each_tool_at_least_that_often_over_every_turn():
+    floor = case(min_calls={"show_map": 2})
+    assert score_min_calls(floor, [trace("web_search", "show_map"), trace("show_map")]).passed
+    under = score_min_calls(floor, [trace("web_search", "show_map")])
+    assert not under.passed
+    assert under.detail["under"] == {"show_map": {"at_least": 2, "made": 1}}
+    assert score_min_calls(case(), [trace("show_map")]) is None

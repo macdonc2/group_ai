@@ -74,7 +74,9 @@ def test_only_this_turn_is_judged_not_the_earlier_ones():
 def test_every_flag_has_a_description():
     seen = set()
     for t in (trace("x", search("apple 77 calories", "No results found for it", success=False), error="error"),
-              at_home("Where are you right now?")):
+              at_home("Where are you right now?"),
+              trace("Any good restaurants nearby?", shown("Elm Diner"), response="Studies show 40% like it."),
+              trace("What's the latest on the Canvas Kings?")):
         seen.update(check_turn(t)[0])
     assert seen == set(FLAGS)
 
@@ -112,3 +114,86 @@ def test_a_reply_that_uses_the_home_area_is_not_flagged(reply):
 
 def test_asking_is_fine_when_no_home_area_is_stored():
     assert check_turn(at_home("What's your nearest cross street?", place=""))[0] == []
+
+
+# -- one map when the person asked for a kind of place ---------------------------------------------
+
+
+def shown(place: str, success: bool = True) -> dict:
+    return {"tool": "show_map", "arguments": {"place": place}, "result": "A map will be shown", "success": success}
+
+
+@pytest.mark.parametrize("asked", [
+    "Show me where I can get an oil change close by.",
+    "Where can I find a bike shop?",
+    "What are some fun places around me?",
+    "Any good restaurants in Fernwood?",
+])
+def test_one_map_for_a_request_for_a_kind_of_place_is_flagged(asked):
+    assert check_turn(trace(asked, shown("Speedy Lube")))[0] == ["one_map_for_options"]
+
+
+def test_several_maps_or_none_or_one_named_place_are_not_flagged():
+    several = trace("Where can I get an oil change close by?", shown("Speedy Lube"), shown("Corner Garage"))
+    none = trace("Where can I get an oil change close by?")
+    named = trace("Show me the Lantern Room on the map", shown("The Lantern Room"))
+    refused = trace("Where can I find a bike shop?", shown("A"), shown("B", success=False))
+    assert [check_turn(t)[0] for t in (several, none, named)] == [[], [], []]
+    assert check_turn(refused)[0] == ["tool_failed", "one_map_for_options"]   # one map was drawn
+
+
+# -- a percentage or "studies show" with no search in the turn ------------------------------------
+
+
+@pytest.mark.parametrize("reply", [
+    "About 40% of adults report this.",
+    "Roughly 12.5 percent do.",
+    "Studies show that criticism erodes self-esteem.",
+    "According to research, this pattern is common.",
+    "Statistically, that is unusual.",
+])
+def test_a_cited_figure_or_research_with_no_search_is_flagged(reply):
+    assert check_turn(trace("Is this normal?", response=reply))[0] == ["claims_without_lookup"]
+
+
+def test_the_same_claim_after_a_search_or_a_page_read_is_not_flagged():
+    read = {"tool": "read_webpage", "arguments": {"url": "https://example.com"}, "result": "page", "success": True}
+    assert check_turn(trace("Is this normal?", search("how common is it"), response="About 40% of adults report this."))[0] == []
+    assert check_turn(trace("Is this normal?", read, response="Studies show it is common."))[0] == []
+
+
+def test_a_percentage_the_person_gave_and_plain_advice_are_not_flagged():
+    assert check_turn(trace("I scored 80% on the test, is that good?", response="80% is a solid score."))[0] == []
+    assert check_turn(trace("Is this normal?", response="It sounds exhausting, and you are not imagining it."))[0] == []
+    assert check_turn(trace("Remember my note?", {"tool": "recall_about_topic", "arguments": {}, "result": "x", "success": True},
+                            response="Research shows nothing here; 30% is my guess."))[0] == ["claims_without_lookup"]
+
+
+def test_the_request_for_a_kind_of_place_may_be_the_turn_before():
+    """The agent asked where they are; this turn's message is only the answer to that."""
+    earlier = [{"user": "Show me where I can get an oil change close by.", "response": "Where are you?", "trace": {}}]
+    answer = trace("I'm at 12 Elm Street.", shown("Speedy Lube"))
+    assert check_turn(answer, earlier)[0] == ["one_map_for_options"]
+    assert check_turn(answer)[0] == []
+    two_back = [{"user": "Any good restaurants nearby?", "response": "x", "trace": {}}, {"user": "thanks", "response": "x", "trace": {}}]
+    assert check_turn(answer, two_back)[0] == []
+
+
+# -- asked how something stands now, and no tool was used --------------------------------------------
+
+
+@pytest.mark.parametrize("asked", [
+    "What do you think of wrestlers today?",
+    "What's the latest on the Canvas Kings?",
+    "How is the housing market these days?",
+    "What's been happening in pro wrestling this month?",
+])
+def test_a_question_about_now_answered_with_no_tool_is_flagged(asked):
+    assert check_turn(trace(asked))[0] == ["recent_without_lookup"]
+
+
+def test_a_question_about_now_that_used_a_tool_or_is_about_the_persons_own_day_is_not_flagged():
+    assert check_turn(trace("What's the latest on the Canvas Kings?", search("canvas kings news")))[0] == []
+    assert check_turn(trace("What am I doing today?"))[0] == []
+    assert check_turn(trace("How are you today?"))[0] == []
+    assert check_turn(trace("What is multiple instance learning?"))[0] == []
