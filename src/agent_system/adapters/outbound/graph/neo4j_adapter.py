@@ -1,6 +1,7 @@
 """Neo4j adapter implementing the KnowledgeGraph port."""
 
 import json
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -15,6 +16,8 @@ from agent_system.domain.value_objects import (
     Suggestion,
     UserId,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Neo4jAdapter(KnowledgeGraphPort):
@@ -1185,9 +1188,16 @@ class Neo4jAdapter(KnowledgeGraphPort):
         """
         import uuid
         
+        from agent_system.adapters.outbound.graph.entity_names import clean_aliases, match_existing
+
         now = datetime.utcnow().isoformat()
         node_id = str(uuid.uuid4())
-        alias_list = aliases or []
+        # A name the user already has as a pet is that pet, not a new person.
+        pet = match_existing(name, aliases, await self._pet_names(user_id))
+        if pet is not None:
+            logger.info("store_person skipped: the name is already one of the user's pets")
+            return str(pet.get("id") or node_id)
+        alias_list = clean_aliases(name, aliases)
         
         # MERGE person by lowercase name within user's graph
         query = """
@@ -1330,8 +1340,21 @@ class Neo4jAdapter(KnowledgeGraphPort):
         """
         import uuid
         
+        from agent_system.adapters.outbound.graph.entity_names import (
+            clean_aliases,
+            match_existing,
+            merged_aliases,
+        )
+
         now = datetime.utcnow().isoformat()
         node_id = str(uuid.uuid4())
+        # A nickname or another spelling of a pet the user already has updates that pet.
+        known = match_existing(name, aliases, await self._pet_names(user_id))
+        if known is not None:
+            aliases = merged_aliases(str(known["name"]), known.get("aliases"), name, aliases)
+            name = str(known["name"])
+        else:
+            aliases = clean_aliases(name, aliases)
         
         query = """
         // Ensure user node exists
@@ -1358,7 +1381,7 @@ class Neo4jAdapter(KnowledgeGraphPort):
         ON MATCH SET
             p.last_mentioned = $now,
             p.mention_count = p.mention_count + 1,
-            p.aliases = CASE WHEN size($aliases) > size(COALESCE(p.aliases, [])) THEN $aliases ELSE p.aliases END,
+            p.aliases = $aliases,
             p.species = COALESCE($species, p.species),
             p.breed = COALESCE($breed, p.breed),
             p.personality = CASE WHEN size($personality) > 0 THEN 
@@ -1392,6 +1415,16 @@ class Neo4jAdapter(KnowledgeGraphPort):
             )
             record = await result.single()
             return record["id"] if record else node_id
+
+    async def _pet_names(self, user_id: UserId) -> list[dict[str, Any]]:
+        """Each of the user's pets as {"id", "name", "aliases", "mention_count"}, for name matching."""
+        query = """
+        MATCH (p:PetNode {user_id: $user_id})
+        RETURN p.id AS id, p.name AS name, p.aliases AS aliases, p.mention_count AS mention_count
+        """
+        async with self.driver.session(database=self._database) as session:
+            result = await session.run(query, user_id=str(user_id))
+            return [dict(record) async for record in result]
 
     async def get_pet(
         self,

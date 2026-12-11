@@ -1773,7 +1773,9 @@ async def websocket_chat(
                             user_id_obj = UserId.from_string(user_id)
                             
                             # Store persons
-                            for person in entity_result.persons:
+                            from agent_system.adapters.outbound.graph.entity_names import people_not_pets
+
+                            for person in people_not_pets(entity_result.persons, entity_result.pets):
                                 if person.confidence >= 0.7:
                                     await knowledge_graph.store_person(
                                         user_id=user_id_obj,
