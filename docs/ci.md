@@ -151,14 +151,15 @@ correct: the model is being sent something different.
 
 ### Prompt wording
 
-System prompts get the same treatment (`adapters/outbound/llm/prompt_contracts.py`): one hash
-per prompt and per persona, committed in `prompt_contracts.snapshot.json`, and a unit test
+System prompts get the same treatment. All prompt text lives in one package,
+`adapters/outbound/prompts/`, and `adapters/outbound/llm/prompt_contracts.py` hashes every
+constant in it: one hash per prompt and per persona, committed in `prompt_contracts.snapshot.json`, and a unit test
 that fails when one differs. The steps are the same: run the suites that cover the feature
 whose prompt changed, then `python scripts/prompt_contracts.py --update` and commit the
-snapshot with the change. A second test fails when a module defines a prompt constant that is
-not listed in `PROMPTS`. It goes by the constant's name (`...PROMPT...` or `...INSTRUCTIONS...`),
-so prompt text under another name has to be listed by hand. The patterns the prompts follow and the
-full list are in [prompts.md](prompts.md).
+snapshot with the change. There is no list of prompts to keep: a constant added to the package
+is fingerprinted, and a unit test fails if a module outside the package defines a constant
+named like a prompt. The patterns the prompts follow and the full list are in
+[prompts.md](prompts.md).
 
 The overall hash is stored on every saved turn (`stamp.prompts`), sent to LangSmith as
 `prompt_version` on the turn, and the per-prompt hashes are stored with every eval run, so a

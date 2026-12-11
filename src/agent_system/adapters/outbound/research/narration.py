@@ -5,14 +5,11 @@ from __future__ import annotations
 import logging
 import re
 
+from agent_system.adapters.outbound.prompts.research import NARRATION as INSTRUCTIONS
+
 logger = logging.getLogger(__name__)
 
 MAX_INPUT_CHARS = 3800  # API limit is 4096 per request
-INSTRUCTIONS = (
-    "Calm, clear narrator explaining research to a technical listener. Measured pace, "
-    "natural pauses at paragraph breaks, warm but not salesy. Read figure captions as "
-    "part of the flow."
-)
 
 
 def chunk_text(text: str, limit: int = MAX_INPUT_CHARS) -> list[str]:

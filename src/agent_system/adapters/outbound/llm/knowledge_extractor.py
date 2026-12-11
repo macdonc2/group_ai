@@ -8,6 +8,10 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from agent_system.adapters.outbound.llm.provider import openai_provider
+from agent_system.adapters.outbound.prompts.memory import (
+    ENTITY_TYPE as ENTITY_TYPE_DETECTION_PROMPT,
+    EXTRACTION as KNOWLEDGE_EXTRACTION_PROMPT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -216,49 +220,6 @@ class KnowledgeExtractionResult(BaseModel):
 # ============ Extraction Prompt ============
 
 
-KNOWLEDGE_EXTRACTION_PROMPT = """You are an expert at extracting structured knowledge from conversations.
-Your job is to identify and extract:
-
-1. **PEOPLE** - Anyone mentioned by name or reference
-   - Direct names: "John", "Sarah", "Dr. Smith"
-   - References: "my wife", "his boss", "the team"
-   - Include relationship type if clear (spouse, friend, colleague, etc.)
-   - Capture any aliases (nicknames, titles, references)
-
-2. **PETS** - Any pets mentioned
-   - Names and nicknames
-   - Species (dog, cat, bird, etc.) and breed if mentioned
-   - Personality traits and behaviors
-   - Food preferences (likes carrots, needs special diet, etc.)
-
-3. **LOCATIONS** - Places mentioned
-   - Restaurants, bars, cafes
-   - Gyms, parks, venues
-   - Offices, homes, schools
-   - Include address/city if mentioned
-   - Note what activities happen there
-
-4. **RELATIONSHIPS** - Connections between entities
-   - Person-Person: "John works with Sarah", "my wife's friend"
-   - Person-Location: "Brandon at In The Loop salon"
-   - Person-Pet: "Sarah's cat"
-   - Use relationship types: works_at, friend_of, lives_in, owns, related_to, etc.
-
-5. **PREFERENCES** - User likes/dislikes
-   - Food preferences: "I love sushi", "I don't eat spicy food"
-   - Activity preferences: "I prefer morning workouts"
-   - Schedule preferences: "I like quiet evenings"
-
-IMPORTANT GUIDELINES:
-- Only extract entities with high confidence (≥0.7)
-- Resolve coreferences: "his wife" → look for who "his" refers to
-- Don't extract generic mentions: "a restaurant" (no name = skip)
-- DO extract even partial information - it can be enriched later
-- For relationships, always identify both source and target entities
-- The "user" is always the person speaking in user messages
-
-If the conversation is casual chat with no extractable entities, return empty lists with appropriate reasoning.
-"""
 
 
 # ============ Model and Agent Setup ============
@@ -477,29 +438,6 @@ class EntityTypeResult(BaseModel):
     ]
 
 
-ENTITY_TYPE_DETECTION_PROMPT = """You are an entity type classifier. Given text snippets that mention an entity name, determine what type of entity it is.
-
-ENTITY TYPES:
-- "pet": An animal owned by the user (dog, cat, bird, fish, etc.)
-- "person": A human being (family member, friend, colleague, etc.)
-- "location": A place (restaurant, city, office, park, etc.)
-- "unknown": Cannot determine from the given text
-
-IMPORTANT:
-- Look for keywords that indicate type:
-  - Pet indicators: "my dog", "my cat", "pet", animal names, species mentions
-  - Person indicators: "my wife", "my friend", family titles, human activities
-  - Location indicators: "restaurant", "at the", addresses, city names
-- Pay attention to context clues (what activities are described)
-- If someone has an unusual name that could be a pet or person, look for context clues
-
-EXAMPLES:
-- "Zane is my dog and he's an old man baby" → pet (species: dog)
-- "Sarah and I went to dinner" → person (likely spouse/partner/friend)
-- "We love going to Uchi for sushi" → location (restaurant)
-- "Bo Boy is my older male, black cat" → pet (species: cat)
-
-Analyze the text and return the entity type with confidence."""
 
 
 def create_entity_type_detector_agent(

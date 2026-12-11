@@ -6,46 +6,18 @@ import re
 from collections.abc import AsyncIterator
 
 from agent_system.adapters.outbound.llm.personas import report_persona_suffix
+from agent_system.adapters.outbound.prompts.research import (
+    REPORT as REPORT_PROMPT,
+)
+from agent_system.adapters.outbound.prompts.research import (
+    SYNTHESIS as SYNTHESIS_PROMPT,
+)
 from agent_system.adapters.outbound.research.llm import make_agent
 from agent_system.adapters.outbound.research.schemas import Synthesis
 from agent_system.domain.entities.research import DataTable, Figure, Lane, LaneResult, Source
 
 FIGURE_TOKEN = "![Figure {n}](figure:{n})"
 _FIG_RE = re.compile(r"!\[[^\]]*\]\(figure:(\d+)\)")
-
-SECTION_ORDER = [
-    "Background and Motivation",
-    "What the Research Says",
-    "How It Is Done in Practice",
-    "What the Numbers Show",
-    "Synthesis: Where the Lanes Agree and Disagree",
-    "Open Questions",
-]
-
-# System prompts, kept as constants so their wording is fingerprinted (llm/prompt_contracts.py).
-SYNTHESIS_PROMPT = (
-    "You are the editor integrating three research lanes (academic literature, "
-    "practitioner/software experience, empirical numbers) into one coherent story. "
-    "Be concrete. Note where lanes agree, where they conflict, and what nobody has "
-    "answered. Plan sections in this order and with these exact headings: "
-    + "; ".join(SECTION_ORDER)
-    + ". Choose which extracted tables deserve a chart (ordinals from the T-list), "
-    "best first, at most 4, only tables with real comparative signal."
-)
-
-# A persona's report voice is appended to this when the writer is built.
-REPORT_PROMPT = (
-    "You write research overviews in the alphaXiv house style: an explanatory, "
-    "accessible academic register for a technically literate reader who is new to "
-    "the specific topic. Paragraphs of 4-6 sentences. Precise but never padded. "
-    "Use markdown: `# Title`, a `**TL;DR**` paragraph, then `##` sections with the "
-    "headings given, in order. Cite with bracketed numbers like [3] immediately after "
-    "the claim they support; never invent a citation and never cite a number that "
-    "is not in the list. Place each figure token exactly once, on its own line, in "
-    "the section it belongs to, and refer to it in the prose ('Figure 2 shows…'). "
-    "Do not write a References section; it is appended for you. "
-    "Do not use tables. Equations are fine in LaTeX ($…$) when they clarify."
-)
 
 
 def number_sources(results: dict[Lane, LaneResult]) -> tuple[list[Source], dict[str, int]]:

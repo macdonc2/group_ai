@@ -17,6 +17,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIResponsesModel
 
 from agent_system.adapters.outbound.llm.provider import openai_provider
+from agent_system.adapters.outbound.prompts.memory import DATETIME as DATETIME_INTERPRETATION_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -30,29 +31,6 @@ class InterpretedDateTime(BaseModel):
     reasoning: Annotated[str, Field(description="Brief explanation of interpretation")]
 
 
-DATETIME_INTERPRETATION_PROMPT = """You are a datetime interpreter. Given a natural language time reference and the current date/time, determine the specific date and time being referred to.
-
-RULES:
-1. Always interpret relative to the provided current date/time
-2. Use sensible time defaults when not specified:
-   - "tonight" or "this evening" → 18:00 (6 PM)
-   - "morning" → 09:00 (9 AM)
-   - "afternoon" → 14:00 (2 PM)
-   - "evening" or "night" → 18:00 (6 PM)
-   - No time mentioned → 09:00 (9 AM) as all-day proxy
-3. "next week" means 7 days from now
-4. "this weekend" means the coming Saturday
-5. "next [weekday]" means the next occurrence of that day (could be this week or next)
-6. Always prefer future dates unless clearly referring to the past
-7. Output date as YYYY-MM-DD and time as HH:MM (24-hour format)
-
-Examples:
-- "tonight" on 2026-01-30 → date: 2026-01-30, time: 18:00
-- "tomorrow at 3pm" on 2026-01-30 → date: 2026-01-31, time: 15:00
-- "next Tuesday" on 2026-01-30 (Thursday) → date: 2026-02-03, time: 09:00
-- "this weekend" on 2026-01-30 (Thursday) → date: 2026-02-01 (Saturday), time: 10:00
-- "next week" on 2026-01-30 → date: 2026-02-06, time: 09:00
-"""
 
 
 def _get_datetime_interpreter(api_key: str | None = None) -> Agent[None, InterpretedDateTime]:

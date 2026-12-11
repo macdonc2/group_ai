@@ -5,6 +5,13 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+from agent_system.adapters.outbound.prompts.groups import (
+    SOCIAL_MATCHING as SOCIAL_MATCHING_PROMPT,
+)
+from agent_system.adapters.outbound.prompts.groups import (
+    SUMMARY as GROUP_SUMMARY_PROMPT,
+)
+
 
 class ThemeSummary(BaseModel):
     """A theme or topic from group conversations."""
@@ -25,20 +32,6 @@ class GroupSummaryResult(BaseModel):
     notable_moments: Annotated[list[str], Field(default_factory=list, description="Any notable decisions, agreements, or highlights")]
 
 
-GROUP_SUMMARY_PROMPT = """You are an expert at summarizing group conversations and extracting meaningful insights.
-
-Given a collection of recent group conversation messages, provide:
-
-1. OVERALL SUMMARY: A brief 2-3 sentence overview of what the group has been discussing
-2. THEMES: The main topics/themes (max 5), with who's been involved in each
-3. ACTIVE TOPICS: Topics that seem ongoing and might need follow-up
-4. MOOD: The general tone of the conversations
-5. NOTABLE MOMENTS: Any decisions made, agreements reached, or highlights
-
-Focus on substance over small talk. Identify patterns and connections between discussions.
-
-Be concise but insightful - help members quickly understand what's been happening.
-"""
 
 
 def create_group_summarizer_agent(model: str = "openai:gpt-5.2", api_key: str | None = None) -> Agent[None, GroupSummaryResult]:
@@ -105,23 +98,6 @@ class SocialSuggestion(BaseModel):
     activity_type: Annotated[str, Field(description="Type: social, collaborative, learning, fun")]
 
 
-SOCIAL_MATCHING_PROMPT = """You are an expert at identifying social connections and activity opportunities within groups.
-
-Analyze the group's conversations, events, and member interests to suggest:
-
-1. SOCIAL ACTIVITIES: Things the group or subgroups might enjoy doing together
-2. CONNECTIONS: Members with shared interests who might not know it
-3. COLLABORATIONS: Opportunities for members to work together on shared goals
-
-Consider:
-- Mentioned hobbies, interests, and preferences
-- Events being planned and who might also enjoy them
-- Common topics that excite multiple people
-- Gaps where someone's expertise could help another
-
-Be creative but grounded in what's actually been discussed.
-Suggest concrete, actionable ideas rather than vague possibilities.
-"""
 
 
 def create_social_matcher_agent(model: str = "openai:gpt-5.2", api_key: str | None = None) -> Agent[None, SocialMatchResult]:

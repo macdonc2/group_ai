@@ -1,31 +1,37 @@
-"""System prompts are fingerprinted so a rewording is a deliberate, reviewed step."""
+"""System prompts live in one package and are fingerprinted, so a rewording is a deliberate, reviewed step."""
 
-import importlib
-import pkgutil
+import ast
 import re
+from pathlib import Path
 
 import pytest
 
+import agent_system
+from agent_system.adapters.outbound import prompts
 from agent_system.adapters.outbound.llm import prompt_contracts
 
 pytestmark = pytest.mark.unit
 
-_PROMPT_NAME = re.compile(r"^[A-Z][A-Z_]*(PROMPT|INSTRUCTIONS)[A-Z_]*$")
+ROOT = Path(agent_system.__file__).parent
+_PROMPT_NAME = re.compile(r"^_?[A-Z][A-Z_]*(PROMPT|INSTRUCTIONS)[A-Z_]*$")
+# The eval judge's prompt is scoring, not the app; it is fingerprinted with the rulebook.
+_ELSEWHERE_ON_PURPOSE = {("evals/judges.py", "JUDGE_SYSTEM_PROMPT")}
 
 
 def test_every_prompt_and_persona_has_a_digest():
     current = prompt_contracts.contracts()
-    assert set(prompt_contracts.PROMPTS) <= set(current)
+    assert set(prompts.prompt_texts()) <= set(current)
+    assert {"loop/chat", "fsm/coordinator", "memory/extraction", "research/report"} <= set(current)
     assert any(name.startswith("persona/") for name in current)
     assert all(len(d) == 12 for d in current.values())
     assert len(prompt_contracts.digest()) == 12
 
 
 def test_a_reworded_prompt_gets_a_different_digest(monkeypatch):
-    from agent_system.adapters.outbound.llm import title_generator
+    from agent_system.adapters.outbound.prompts import chat
 
     before = prompt_contracts.contracts()["chat/title"]
-    monkeypatch.setattr(title_generator, "TITLE_SYSTEM_PROMPT", title_generator.TITLE_SYSTEM_PROMPT + " Be brief.")
+    monkeypatch.setattr(chat, "TITLE", chat.TITLE + " Be brief.")
     prompt_contracts.contracts.cache_clear()
     try:
         after = prompt_contracts.contracts()
@@ -35,34 +41,51 @@ def test_a_reworded_prompt_gets_a_different_digest(monkeypatch):
         prompt_contracts.contracts.cache_clear()
 
 
-def _prompt_constants() -> set[tuple[str, str]]:
-    """(module, name) of every module-level prompt constant, where it is defined."""
-    listed_text = {v for m, a in prompt_contracts.PROMPTS.values()
-                   if isinstance(v := getattr(importlib.import_module(m), a), str)}
+def test_a_prompt_added_to_the_package_is_fingerprinted_without_being_listed(monkeypatch):
+    from agent_system.adapters.outbound.prompts import chat
+
+    monkeypatch.setattr(chat, "NEW_HELPER", "You are new.", raising=False)
+    monkeypatch.setattr(chat, "_private", "not a prompt", raising=False)
+    monkeypatch.setattr(chat, "A_LIST", ["not", "a", "prompt"], raising=False)
+    texts = prompts.prompt_texts()
+    assert texts["chat/new_helper"] == "You are new."
+    assert "chat/_private" not in texts
+    assert "chat/a_list" not in texts
+
+
+def _prompt_like_assignments(root: Path) -> set[tuple[str, str]]:
+    """(file, name) of every module-level string constant with a prompt-like name outside the package."""
     found = set()
-    for package in ("agent_system.adapters.outbound.llm", "agent_system.adapters.outbound.research",
-                    "agent_system.adapters.outbound.fsm"):
-        for info in pkgutil.iter_modules(importlib.import_module(package).__path__):
-            module = importlib.import_module(f"{package}.{info.name}")
-            for attr, value in vars(module).items():
-                if not (_PROMPT_NAME.match(attr) and isinstance(value, str)):
-                    continue
-                # a listed prompt imported into another module is the same prompt, not a new one
-                if (module.__name__, attr) in prompt_contracts.PROMPTS.values() or value not in listed_text:
-                    found.add((module.__name__, attr))
+    for path in root.rglob("*.py"):
+        relative = path.relative_to(root).as_posix()
+        if relative.startswith("adapters/outbound/prompts/"):
+            continue
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+            for target in targets:
+                if isinstance(target, ast.Name) and _PROMPT_NAME.match(target.id):
+                    found.add((relative, target.id))
     return found
 
 
-def test_no_prompt_constant_is_left_out_of_the_list(monkeypatch):
-    """A module that defines `SOMETHING_PROMPT` or `INSTRUCTIONS` must list it in PROMPTS."""
-    listed = set(prompt_contracts.PROMPTS.values())
-    missing = _prompt_constants() - listed
-    assert not missing, f"Prompt constants not in prompt_contracts.PROMPTS: {sorted(missing)}"
+def test_no_prompt_text_is_defined_outside_the_prompts_package(tmp_path):
+    """Agents import their text from `adapters/outbound/prompts`; they do not define it."""
+    stray = _prompt_like_assignments(ROOT) - _ELSEWHERE_ON_PURPOSE
+    assert not stray, f"Move these into adapters/outbound/prompts: {sorted(stray)}"
 
-    from agent_system.adapters.outbound.llm import title_generator
+    (tmp_path / "agent.py").write_text('from x import A as INSTRUCTIONS\nNEW_AGENT_PROMPT = "You are new."\n')
+    assert _prompt_like_assignments(tmp_path) == {("agent.py", "NEW_AGENT_PROMPT")}   # an import is fine; a definition is caught
 
-    monkeypatch.setattr(title_generator, "NEW_AGENT_PROMPT", "You are new.", raising=False)
-    assert (title_generator.__name__, "NEW_AGENT_PROMPT") in _prompt_constants() - listed   # the check does catch one
+
+def test_the_prompts_package_holds_text_only():
+    """No functions, classes or imports from the rest of the app in a feature module."""
+    for feature in [*prompts.feature_modules(), "persona", "persona_voice"]:
+        tree = ast.parse((ROOT / "adapters/outbound/prompts" / f"{feature}.py").read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            assert not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)), (feature, node.lineno)
+            if isinstance(node, ast.ImportFrom):
+                assert node.module == "__future__", (feature, node.module)
+            assert not isinstance(node, ast.Import), (feature, node.lineno)
 
 
 def test_prompt_wording_matches_the_committed_snapshot():

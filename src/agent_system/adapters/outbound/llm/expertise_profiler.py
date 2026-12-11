@@ -9,6 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIResponsesModel
 
 from agent_system.adapters.outbound.llm.provider import openai_provider
+from agent_system.adapters.outbound.prompts.memory import EXPERTISE as EXPERTISE_PROMPT
 from agent_system.domain.value_objects import UserId
 from agent_system.domain.value_objects.knowledge import ExpertiseLevel
 
@@ -29,26 +30,6 @@ class ExpertiseAssessment(BaseModel):
     evidence: str = Field(description="Evidence supporting this assessment")
 
 
-EXPERTISE_PROMPT = """You are an expert at assessing a user's expertise level in various topics based on their messages.
-
-Analyze the user's statement and determine their expertise level in the relevant topic.
-
-Expertise Levels:
-- NOVICE: Asking very basic questions, unfamiliar with terminology
-- BEGINNER: Knows basics but asks many clarifying questions
-- INTERMEDIATE: Comfortable with concepts, asks specific questions
-- ADVANCED: Deep understanding, discusses nuances and edge cases
-- EXPERT: Professional-level knowledge, may be teaching or advising
-
-Indicators of expertise:
-- Use of technical terminology (correctly vs incorrectly)
-- Specificity of questions asked
-- Assumptions made in statements
-- Depth of context provided
-- Ability to identify edge cases
-
-Be conservative in your assessments. Most users are intermediate or below in most topics.
-"""
 
 
 def _get_model(api_key: str | None = None) -> OpenAIResponsesModel | str:

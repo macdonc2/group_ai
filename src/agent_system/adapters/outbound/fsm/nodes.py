@@ -13,6 +13,7 @@ from agent_system.adapters.outbound.fsm.state import (
     WorkflowResult,
     WorkflowState,
 )
+from agent_system.adapters.outbound.prompts import fsm as fsm_prompts
 
 logger = logging.getLogger(__name__)
 
@@ -2765,23 +2766,6 @@ class FinalizeKnowledge(BaseNode[WorkflowState, AgentDependencies, WorkflowResul
 _LISTING_SECTION = re.compile(r"^\*\*(Morning|Afternoon|Evening|Time not listed)\*\*$", re.MULTILINE)
 _SIGN_OFF = re.compile(r"^\s*SIGN-OFF:\s*", re.MULTILINE)
 
-# The prompt for the words around an event listing, kept as constants so its wording is
-# fingerprinted (llm/prompt_contracts.py). The persona's voice goes between the two parts.
-EVENT_LISTING_PROMPT = (
-    "You write the words around an event listing. The listing itself is shown verbatim "
-    "between your opening and your sign-off."
-)
-EVENT_LISTING_TASK_PROMPT = (
-    "\n\nTHIS TASK (its lengths and format replace the ones above):\n"
-    "- First the opening promo: plain text, no markdown, no list, no links. Two or three "
-    "short paragraphs, 100 to 160 words, built like a promo: a hook, a build, a finish. "
-    "Call out three picks from the listing by their exact titles and say why, in character.\n"
-    "- Then a last line that starts with 'SIGN-OFF:' followed by one or two in-character "
-    "sentences to close the show after the listing, different from how the opening ended.\n"
-    "- Do not repeat the listing, and do not invent events or details that are not in it."
-)
-
-
 
 def _dress_listing(persona: str, listing: str) -> str:
     """Put an in-character line beside each time-of-day header. Events are left untouched."""
@@ -2814,7 +2798,7 @@ async def _present_listing(ctx, listing: str) -> str:
         agent = Agent(
             _get_model(ctx.deps.fallback_model, ctx.deps.openai_api_key),
             output_type=str,
-            system_prompt=EVENT_LISTING_PROMPT + persona_suffix(persona) + EVENT_LISTING_TASK_PROMPT,
+            system_prompt=fsm_prompts.EVENT_LISTING + persona_suffix(persona) + fsm_prompts.EVENT_LISTING_TASK,
         )
         prompt = f"User asked: {ctx.state.user_input}\n\nListing (shown to the user after your opening):\n{listing[:4000]}"
         result = await agent.run(prompt)
