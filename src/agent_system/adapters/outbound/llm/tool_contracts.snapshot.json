@@ -34,6 +34,7 @@
   "loop/get_houston_events": "5315e8eed8f1",
   "loop/get_upcoming_events": "8e621de26531",
   "loop/list_entities": "ce660189056c",
+  "loop/my_activity": "6f18288e06be",
   "loop/read_webpage": "7ee92844b4fc",
   "loop/recall_about_topic": "081d2d90f49b",
   "loop/search_internal_docs": "4b54001f4cc7",

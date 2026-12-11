@@ -76,7 +76,8 @@ def test_every_flag_has_a_description():
     for t in (trace("x", search("apple 77 calories", "No results found for it", success=False), error="error"),
               at_home("Where are you right now?"),
               trace("Any good restaurants nearby?", shown("Elm Diner"), response="Studies show 40% like it."),
-              trace("What's the latest on the Canvas Kings?")):
+              trace("What's the latest on the Canvas Kings?"),
+              trace("Read it", {"tool": "read_webpage", "arguments": {"url": "https://example.org/p"}, "result": "x", "success": False})):
         seen.update(check_turn(t)[0])
     assert seen == set(FLAGS)
 
