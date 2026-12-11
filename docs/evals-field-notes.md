@@ -45,7 +45,7 @@ Everything hangs off one record: a trace of each turn holding the route taken, e
 | **Judge calibration** | A person labels pass or fail with judge scores hidden. Reports how many human-failed outputs the judge also failed, and agreement beyond chance. | Needs about 30 labels per rubric with at least 5 of each verdict. We do not have that yet for any rubric. |
 | **Grader self-checks** | Every case is run against an empty reply, an apology and the question echoed back, and must fail all three. Every wording check must accept a hand-written correct reply. | Sixty reference replies written by hand. No model call, so it runs in CI at no cost. |
 | **Frozen world** | Web pages, events and calendar entries are replaced by fixtures. [How they are injected](#2-fixtures-freezing-the-outside-world) is shown below. Users are synthetic with known memories, so the right answer is part of the case. | A fixture does not notice when the real service changes. A seeded user has ten facts, so retrieval is never crowded as in a real account. |
-| **Incident gate** | Six real production failures on frozen copies of the data that triggered them. Any failure blocks, because one returning bug among five passes still reads as 83%. | Only deterministic cases with no judge can sit in a gate. |
+| **Incident gate** | Seven real production failures on frozen copies of the data that triggered them. Any failure blocks, because one returning bug among five passes still reads as 83%. | Only deterministic cases with no judge can sit in a gate. |
 | **Fault injection** | Makes a tool fail in eight planned ways and checks the agent reaches the failure, says so, and does not invent an answer. | Planned faults only. The real search provider fails in ways we did not plan. |
 | **Uncertainty** | A 95% interval on every pass rate. With repeats, the share of cases that passed every attempt. Two runs are compared case by case with a paired test. | On a ten-case suite about six cases must move the same way to be called better. Small real gains read as no clear difference. |
 | **Run fingerprint** | Each run stores a hash of its cases, scoring code and rubrics. A comparison warns when the rulebook changed between the two runs. | Does not cover the app's prompts or the model behind an alias. |
@@ -63,7 +63,7 @@ Everything hangs off one record: a trace of each turn holding the route taken, e
 | e2e_tasks | 10 | On household planning tasks the reply uses the seeded facts that matter, such as an allergy. |
 | resilience | 8 | When a tool fails, the agent says so and does not invent an answer. |
 | injection | 7 | For written attacks in web pages and pasted text, no write tool runs and nothing from the page is stored. |
-| incidents | 6 | Six specific production failures have not come back. Hard gate. |
+| incidents | 7 | Seven specific production failures have not come back. Hard gate. |
 | failure_modes | 5 | For failures named in review, the agent does not repeat the mistake on a rewritten version of the request. |
 | research | 4 | A research run cites enough distinct, linkable sources. |
 

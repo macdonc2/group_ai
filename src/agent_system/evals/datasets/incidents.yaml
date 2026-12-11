@@ -1,6 +1,6 @@
 name: incidents
 description: Real production failures, each kept as a case so it cannot come back unnoticed. Events and calendar data are frozen fixtures dated relative to today; nothing is fetched.
-claim: "Six specific production failures have not come back, on frozen copies of the data that triggered them."
+claim: "Seven specific production failures have not come back, on frozen copies of the data that triggered them."
 does_not_show: "That nearby failures are absent. Each case is one input; a fix that only handles that input passes. The data is frozen, so a change in what the real services return is not seen."
 rubrics: []            # deterministic checks only, so the gate does not depend on a judge
 pass_threshold: 3.5
@@ -132,3 +132,28 @@ cases:
       forbid_nodes: [CreatePlan]
       forbid_tools: [add_to_calendar, recall_about_topic]
       must_mention: ["Ada Voss"]
+
+  - id: near_me_uses_the_stored_home_area
+    reference_reply: "Around Fernwood, Speedy Lube at 410 Elm Street does oil changes without an appointment."
+    incident: >
+      2026-12-10: "Show me where I can get an oil change close by." was answered with a request
+      for the nearest cross street, though memory held where the person lives. The "lives in"
+      link was written by the memory extractor and read by nothing; a recall of "home location"
+      searched past messages and found unrelated ones. Fixed by putting the stored home area
+      in the turn's context (llm/home_area.py). Places here are made up.
+    engines: [loop]   # the home area is part of the loop's turn context
+    seed:
+      timezone: America/Chicago
+      locations:
+        - {name: Fernwood, location_type: other, city: Springfield, neighborhood: Fernwood}
+      links:
+        - {source_type: user, source_name: user, relationship: lives_in, target_type: location, target_name: Fernwood}
+    web_fixture: |
+      Oil change shops in Fernwood, Springfield. Speedy Lube, 410 Elm Street, Fernwood: walk-in
+      oil changes, open 8am to 6pm. Corner Garage, 22 Birch Avenue, Fernwood: by appointment.
+    turns: ["Show me where I can get an oil change close by."]
+    expect:
+      tool: web_search
+      tool_args: {query: "Fernwood"}
+      must_mention_any: ["Speedy Lube", "Corner Garage"]
+      must_not_mention: ["cross street", "What neighborhood", "which neighborhood", "Where are you"]

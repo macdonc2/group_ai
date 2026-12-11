@@ -1645,6 +1645,23 @@ class Neo4jAdapter(KnowledgeGraphPort):
             record = await result.single()
             return record is not None
 
+    # Spellings the memory extractor has used for "this is where the person lives".
+    _HOME_RELATIONS = ("LIVES_IN", "LIVES_AT", "LIVES_ON", "RESIDES_IN", "RESIDES_AT")
+
+    async def home_links(self, user_id: UserId | str) -> list[dict[str, Any]]:
+        """The person's "lives in" links to places, newest first: `{name, city, neighborhood,
+        created_at}`. Which of them to show is decided in `llm/home_area.py`."""
+        query = """
+        MATCH (:KnowledgeNode {node_type: 'user', user_id: $user_id})-[r]->(p:LocationNode {user_id: $user_id})
+        WHERE type(r) IN $relations
+        RETURN p.name AS name, p.city AS city, p.neighborhood AS neighborhood, r.created_at AS created_at
+        ORDER BY r.created_at DESC
+        LIMIT 12
+        """
+        async with self.driver.session(database=self._database) as session:
+            result = await session.run(query, user_id=str(user_id), relations=list(self._HOME_RELATIONS))
+            return [dict(record) async for record in result]
+
     async def resolve_entity_by_alias(
         self,
         user_id: UserId,

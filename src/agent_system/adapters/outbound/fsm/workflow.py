@@ -230,6 +230,7 @@ async def _run_loop_engine(
         tool_implementations,
     )
     from agent_system.adapters.outbound.llm.context import bundle_for
+    from agent_system.adapters.outbound.llm.home_area import load_home_area
     from agent_system.adapters.outbound.llm.images import ImageShelf
     from agent_system.composition_root.config import get_settings
 
@@ -246,11 +247,15 @@ async def _run_loop_engine(
             history, history_omitted = build_history_and_omitted(
                 state.conversation.get_all_messages(), user_input,
                 settings.chat_history_tokens, settings.chat_history_message_tokens)
+            home_area = await load_home_area(deps.knowledge_graph_port, str(state.user.id))
+            if home_area:  # kept on the trace: the review checks need to know the model was told
+                trace.add_retrieval("home_area", "", [{"place": home_area}])
             outcome = await run_chat_loop(
                 user_input,
                 deps=ChatDeps(
                     user_id=str(state.user.id),
                     timezone=state.user.timezone,
+                    home_area=home_area,
                     knowledge_graph_port=deps.knowledge_graph_port,
                     embedding_port=deps.embedding_port,
                     notes=[p.description for p in state.user.learned_patterns[-5:]],
