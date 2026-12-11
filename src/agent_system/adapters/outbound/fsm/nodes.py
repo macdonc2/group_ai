@@ -2598,7 +2598,9 @@ class FinalizeKnowledge(BaseNode[WorkflowState, AgentDependencies, WorkflowResul
                 )
                 
                 # Store extracted persons
-                for person in entity_result.persons:
+                from agent_system.adapters.outbound.graph.entity_names import people_not_pets
+
+                for person in people_not_pets(entity_result.persons, entity_result.pets):
                     if person.confidence >= 0.7:
                         await ctx.deps.knowledge_graph_port.store_person(
                             user_id=ctx.state.user.id,

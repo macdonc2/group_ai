@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
+from agent_system.adapters.outbound.graph.entity_names import people_not_pets
 from agent_system.adapters.outbound.prompts.journal import SUGGESTION as SUGGESTION_PROMPT
 from agent_system.domain.value_objects import UserId
 
@@ -197,7 +198,7 @@ async def _store_entities(kg: Any, owner: UserId, key: str, body: str, *, api_ke
         existing_pets=names(await kg.list_pets(owner)),
         existing_locations=names(await kg.list_locations(owner)),
     )
-    for person in found.persons:
+    for person in people_not_pets(found.persons, found.pets):  # a name also returned as a pet is the pet
         if person.confidence >= MIN_CONFIDENCE:
             await kg.store_person(user_id=owner, name=person.name, aliases=person.aliases,
                                   relationship_type=person.relationship_type, context_notes=person.context_notes)
