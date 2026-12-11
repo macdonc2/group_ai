@@ -128,6 +128,11 @@ def turn_world(monkeypatch):
     provider = TracerProvider()
     provider.add_span_processor(LangSmithSpanFilter(SimpleSpanProcessor(exporter)))
     monkeypatch.setattr(trace_module, "_provider", provider)
+    # A turn run in a test calls install_llm_capture(), which wires every pydantic-ai agent to
+    # whatever provider is current, once per process. Done here it would bind them to this
+    # private provider for good, and later tests would lose their model-call capture. Marking
+    # it as already done for the length of the test leaves the real wiring to the real provider.
+    monkeypatch.setattr(trace_module, "_installed", True)
     return provider, exporter
 
 

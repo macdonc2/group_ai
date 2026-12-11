@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ExternalLink, Loader2, Pin, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { api } from '../../lib/api';
-import { useReviewStore } from '../../stores/reviewStore';
+import { roundStartInstant, useReviewStore } from '../../stores/reviewStore';
 import type { FailureMode, NoteClusters, ReviewNote, ReviewNotes, ReviewQueueItem, ReviewStep } from '../../types';
 
 /**
@@ -21,9 +21,10 @@ const STEPS: { step: ReviewStep; label: string; hint: string }[] = [
 ];
 
 export function StepTabs() {
-  const { step, setStep } = useReviewStore();
+  const { step, setStep, roundStart, setRoundStart } = useReviewStore();
   return (
-    <div role="tablist" aria-label="Error analysis step" className="shrink-0 flex gap-1 border-b border-slate-200 dark:border-slate-700 px-3 pt-2">
+    <div className="shrink-0 flex items-end gap-3 border-b border-slate-200 dark:border-slate-700 px-3 pt-2">
+    <div role="tablist" aria-label="Error analysis step" className="flex gap-1">
       {STEPS.map((s) => (
         <button
           key={s.step}
@@ -39,7 +40,29 @@ export function StepTabs() {
         </button>
       ))}
     </div>
+      {step !== 'read' && (
+        <label
+          className="ml-auto mb-1 flex items-center gap-1.5 text-xs text-slate-500"
+          title="One round of analysis: steps 1 to 3 only use reviews you first saved from this day on. Earlier reviews stay stored and are left out."
+        >
+          Reviewed since
+          <input
+            type="date"
+            aria-label="Reviewed since"
+            value={roundStart}
+            onChange={(e) => setRoundStart(e.target.value)}
+            className={input}
+          />
+          {roundStart && <button className={button} onClick={() => setRoundStart('')}>All</button>}
+        </label>
+      )}
+    </div>
   );
+}
+
+/** What the steps say when the round's start date leaves earlier reviews out. */
+function Hidden({ count }: { count: number | undefined }) {
+  return count ? <span className="text-slate-400"> · {count} earlier {count === 1 ? 'review' : 'reviews'} left out</span> : null;
 }
 
 const pct = (share: number | null) => (share === null ? '–' : `${Math.round(share * 100)}%`);
@@ -60,7 +83,10 @@ const MIN_FAILURES = 20; // the usual floor before the notes are worth grouping
 export function OpenCodingTable() {
   const { queue, summary, select, error } = useReviewStore();
   const items = queue?.items ?? [];
-  const failed = summary?.failed ?? 0;
+  // Counted from this round's reviews; `summary` changes after every save, which reads them again.
+  const { data: round } = useNotes(summary);
+  const read = round ? round.notes.length : null;
+  const failed = round ? round.notes.filter((n) => n.passed === false).length : 0;
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="shrink-0 p-3 space-y-1.5">
@@ -69,8 +95,9 @@ export function OpenCodingTable() {
           and say whether the result was acceptable. Don&apos;t name categories or work out causes yet: that is the next step. The list on the left picks which conversations appear here.
         </Guide>
         <p className="text-xs text-slate-500">
-          {summary ? `${summary.reviewed} read · ${failed} not acceptable` : 'Loading…'}
-          {summary && (failed < MIN_FAILURES
+          {read !== null ? `${read} read · ${failed} not acceptable` : 'Loading…'}
+          <Hidden count={round?.hidden} />
+          {read !== null && (failed < MIN_FAILURES
             ? ` · keep going until at least ${MIN_FAILURES} are not acceptable and new ones stop surprising you`
             : ' · enough to group, once new ones stop surprising you')}
         </p>
@@ -189,24 +216,26 @@ function OpenCodingRow({ item, onOpen }: { item: ReviewQueueItem; onOpen: () => 
 // Shared: all notes and all failure modes
 // ---------------------------------------------------------------------------------------------
 
-function useNotes() {
+/** This round's notes and modes. They are read again when the round's start date or `refresh` changes. */
+function useNotes(refresh?: unknown) {
+  const since = roundStartInstant(useReviewStore((s) => s.roundStart));
   const [data, setData] = useState<ReviewNotes | null>(null);
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {
     try {
-      setData(await api.evals.reviewNotes());
+      setData(await api.evals.reviewNotes(since));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [since]);
   useEffect(() => {
     let live = true;
-    api.evals.reviewNotes()
+    api.evals.reviewNotes(since)
       .then((notes) => { if (live) setData(notes); })
       .catch((e) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
-  }, []);
+  }, [since, refresh]);
   /** Run a change, then read everything again; a failure is shown, not thrown. */
   const run = useCallback(async (change: () => Promise<unknown>) => {
     try {
@@ -251,7 +280,7 @@ export function GroupingBoard() {
     setBusy(true);
     setClusterError(null);
     try {
-      setClusters(await api.evals.clusterNotes({ k: wanted }));
+      setClusters(await api.evals.clusterNotes({ k: wanted, since: roundStartInstant(useReviewStore.getState().roundStart) }));
       setArrange('cluster');
     } catch (e) {
       setClusterError(e instanceof Error ? e.message : String(e));
@@ -308,7 +337,7 @@ export function GroupingBoard() {
               <option value="cluster" disabled={!clusters}>similarity group</option>
             </select>
           </label>
-          <span className="text-slate-500">{failures.length} notes on results that were not acceptable</span>
+          <span className="text-slate-500">{failures.length} notes on results that were not acceptable<Hidden count={data?.hidden} /></span>
         </div>
         {failures.length < 4 && <p className="text-xs text-slate-500">Grouping needs at least 4 notes. Write more in step 1 first.</p>}
         {clusterError && <p className="text-xs text-red-600 dark:text-red-400">{clusterError}</p>}
@@ -510,7 +539,7 @@ export function RecodeGrid() {
               {sources.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
-          <span>{notes.length} read · {failed} not acceptable</span>
+          <span>{notes.length} read · {failed} not acceptable<Hidden count={data?.hidden} /></span>
           {unnamed > 0 && <span className="text-amber-700 dark:text-amber-300">{unnamed} not acceptable with no mode ticked</span>}
           {undefinedModes > 0 && <span className="text-amber-700 dark:text-amber-300">{undefinedModes} {undefinedModes === 1 ? 'mode has' : 'modes have'} no definition</span>}
         </div>

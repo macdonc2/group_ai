@@ -14,6 +14,7 @@ interface ReviewState {
   selectedId: string | null;
   detail: ReviewUnit | null;
   step: ReviewStep; // which pass of the error analysis is on screen
+  roundStart: string; // 'YYYY-MM-DD': the steps only use reviews first saved from this day on; '' for all
   saving: boolean;
   error: string | null;
 
@@ -23,11 +24,31 @@ interface ReviewState {
   save: (body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }, thenNext: boolean) => Promise<boolean>;
   renameMode: (old: string, next: string) => Promise<void>;
   setStep: (step: ReviewStep) => void;
+  setRoundStart: (day: string) => void;
   /** Save a review from a list row, without opening the conversation. */
   saveFor: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }) => Promise<TraceReview | null | undefined>;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const ROUND_KEY = 'evals.review.roundStart';
+const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+function readRoundStart(): string {
+  try {
+    const saved = localStorage.getItem(ROUND_KEY) ?? '';
+    return isDay(saved) ? saved : '';
+  } catch {
+    return '';
+  }
+}
+
+/** The moment a round starts, as the server wants it: midnight of that day where the reviewer is. */
+export function roundStartInstant(day: string): string | undefined {
+  if (!isDay(day)) return undefined;
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d).toISOString();
+}
 
 export const useReviewStore = create<ReviewState>()((set, get) => ({
   show: 'unreviewed',
@@ -40,6 +61,7 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
   selectedId: null,
   detail: null,
   step: 'read',
+  roundStart: readRoundStart(),
   saving: false,
   error: null,
 
@@ -100,6 +122,17 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
     } finally {
       set({ saving: false });
     }
+  },
+
+  setRoundStart: (day) => {
+    const roundStart = isDay(day) ? day : '';
+    try {
+      if (roundStart) localStorage.setItem(ROUND_KEY, roundStart);
+      else localStorage.removeItem(ROUND_KEY);
+    } catch {
+      // private browsing: the date still applies until the page is closed
+    }
+    set({ roundStart });
   },
 
   setStep: (step) => {
