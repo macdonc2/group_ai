@@ -212,3 +212,80 @@ def test_two_first_saves_arriving_together_do_not_fail(world, monkeypatch):  # n
     assert r.json()["review"]["passed"] is False
     monkeypatch.setattr(evals, "_review_row", real)
     assert [n["passed"] for n in _notes(world)["notes"]] == [False]
+
+
+# -- one round of analysis: only reviews first saved from a date on ------------------------------
+
+
+def _backdate(world, days):  # noqa: F811
+    """Make every review saved so far look `days` old, the way reviews from an earlier round do."""
+    import sqlite3
+
+    with sqlite3.connect(world["db_path"]) as db:
+        db.execute("UPDATE conversation_reviews SET created_at = datetime(created_at, ?), updated_at = datetime(updated_at, ?)",
+                   (f"-{days} days", f"-{days} days"))
+        db.execute("UPDATE trace_reviews SET created_at = datetime(created_at, ?), updated_at = datetime(updated_at, ?)",
+                   (f"-{days} days", f"-{days} days"))
+
+
+def _yesterday():
+    from datetime import UTC, datetime, timedelta
+
+    return (datetime.now(UTC) - timedelta(days=1)).isoformat()
+
+
+def test_a_round_leaves_out_earlier_reviews_and_says_how_many(world):  # noqa: F811
+    _save(world, RUNNING, passed=False, note="dropped the pet filter from the search", failure_modes=["lost a filter"])
+    _save(world, JOURNAL, passed=True, note="")
+    _backdate(world, days=10)
+    _save(world, SOLO, passed=False, note="tone too casual for a hard day", failure_modes=["wrong tone"])
+
+    everything = _notes(world)
+    assert {n["id"] for n in everything["notes"]} == {RUNNING, JOURNAL, SOLO}
+    assert everything["hidden"] == 0
+
+    r = _get(world, "notes", since=_yesterday())
+    assert r.status_code == 200, r.text
+    this_round = r.json()
+    assert [n["id"] for n in this_round["notes"]] == [SOLO]
+    assert this_round["hidden"] == 2
+    counted = {m["mode"]: m["count"] for m in this_round["modes"]}
+    assert counted == {"wrong tone": 1}                      # a mode only earlier reviews carry is not in the round
+
+
+def test_a_mode_with_a_definition_stays_listed_in_a_round_that_has_not_met_it_yet(world):  # noqa: F811
+    _save(world, RUNNING, passed=False, note="dropped the pet filter", failure_modes=["lost a filter"])
+    world["client"].put(f"{REVIEW}/modes", params={"name": "lost a filter"}, headers=world["alice"],
+                        json={"definition": "A limit the person set is gone from a later step.", "examples": []})
+    _backdate(world, days=10)
+    modes = _get(world, "notes", since=_yesterday()).json()["modes"]
+    assert [(m["mode"], m["count"], m["defined"]) for m in modes] == [("lost a filter", 0, True)]
+
+
+def test_renaming_a_mode_does_not_pull_earlier_reviews_into_the_round(world):  # noqa: F811
+    _save(world, RUNNING, passed=False, note="dropped the pet filter", failure_modes=["lost a filter"])
+    _backdate(world, days=10)
+    r = world["client"].post(f"{REVIEW}/modes/rename", headers=world["alice"], json={"old": "lost a filter", "new": "dropped constraint"})
+    assert r.status_code == 200, r.text                      # this touches the old review's updated_at
+    this_round = _get(world, "notes", since=_yesterday()).json()
+    assert this_round["notes"] == []
+    assert this_round["hidden"] == 1
+
+
+def test_grouping_by_similarity_uses_only_the_round(world):  # noqa: F811
+    embedder = FakeEmbedder()
+    world["client"].app.state.container.embedding_adapter = embedder
+    _five_notes(world)
+    _backdate(world, days=10)
+    r = _post(world, "clusters", since=_yesterday())
+    assert r.status_code == 200, r.text
+    assert r.json()["points"] == []                          # nothing in the round yet
+    assert embedder.calls == []                              # and nothing was sent to the embedding model
+    assert len(_post(world, "clusters").json()["points"]) == 5
+
+
+def test_a_round_start_with_a_timezone_is_understood(world):  # noqa: F811
+    _save(world, SOLO, passed=False, note="tone too casual")
+    assert len(_get(world, "notes", since="2000-01-01T00:00:00-06:00").json()["notes"]) == 1
+    assert _get(world, "notes", since="2999-01-01T06:00:00.000Z").json()["notes"] == []
+    assert _get(world, "notes", since="not a date").status_code == 422

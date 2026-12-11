@@ -12,7 +12,7 @@ import { fmtMs, fmtUsd } from './treeModel';
 
 /** Trace review: read one real conversation whole, write what went wrong, name it. No model is involved. */
 export function ReviewView() {
-  const { selectedId, detail, summary, load, step } = useReviewStore();
+  const { selectedId, detail, summary, load, step, roundStart } = useReviewStore();
 
   useEffect(() => {
     void load();
@@ -22,7 +22,8 @@ export function ReviewView() {
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <StepTabs />
-        {step === 'table' ? <OpenCodingTable /> : step === 'group' ? <GroupingBoard /> : step === 'recode' ? <RecodeGrid /> : <SummaryPanel summary={summary} />}
+        {/* keyed by the round's start date: a new round starts the step afresh (selection, similarity groups) */}
+        {step === 'table' ? <OpenCodingTable /> : step === 'group' ? <GroupingBoard key={roundStart} /> : step === 'recode' ? <RecodeGrid key={roundStart} /> : <SummaryPanel summary={summary} />}
       </div>
     );
   }

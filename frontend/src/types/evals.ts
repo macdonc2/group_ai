@@ -444,6 +444,7 @@ export interface FailureMode {
 export interface ReviewNotes {
   notes: ReviewNote[];
   modes: FailureMode[];
+  hidden: number; // earlier reviews left out by the round's start date
 }
 
 export interface NoteClusters {

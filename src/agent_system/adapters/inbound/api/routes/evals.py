@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -838,6 +838,24 @@ class ModeAssign(BaseModel):
 class ClusterIn(BaseModel):
     k: int | None = Field(default=None, ge=2, le=12)  # None: pick the number of groups that separates best
     include_passed: bool = False
+    since: datetime | None = None  # only reviews first saved at or after this moment (one round of analysis)
+
+
+def _in_round(notes: list[dict[str, Any]], since: datetime | None) -> list[dict[str, Any]]:
+    """The reviews that belong to a round of analysis: those first saved at or after `since`.
+
+    A round is a fresh pass over fresh conversations. Older reviews stay stored; they are left
+    out so that notes written another way (turn by turn, or on older code) are not grouped and
+    counted with this round's. It goes by when a review was first saved, not when it was last
+    changed: renaming a failure mode touches every review that carries it, and must not pull
+    old reviews into the round.
+    """
+    if since is None:
+        return notes
+    if since.tzinfo is not None:
+        since = since.astimezone(UTC).replace(tzinfo=None)
+    start = since.isoformat()
+    return [n for n in notes if (n["created_at"] or "") >= start]
 
 
 async def _mode_definitions(session: Any, user_id: str) -> dict[str, Any]:
@@ -876,12 +894,18 @@ async def _mode_rows(session: Any, user_id: str, notes: list[dict[str, Any]]) ->
 
 
 @router.get("/review/notes")
-async def review_notes(token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
-    """All of the caller's reviews as rows (unit, note, verdict, failure modes), and every
-    failure mode with its definition and how often it occurs. Feeds the grouping board and
-    the recode grid, which need every note at once and none of the trace detail."""
-    notes = await _reviewed_notes(session, token.user_id)
-    return {"notes": notes, "modes": await _mode_rows(session, token.user_id, notes)}
+async def review_notes(token: RequireSuperuser, session: SessionDep,
+                       since: datetime | None = None) -> dict[str, Any]:
+    """The caller's reviews as rows (unit, note, verdict, failure modes), and every failure
+    mode with its definition and how often it occurs. Feeds the grouping board and the recode
+    grid, which need every note at once and none of the trace detail.
+
+    `since` limits both to one round: reviews first saved at or after that moment. `hidden`
+    says how many earlier reviews were left out."""
+    everything = await _reviewed_notes(session, token.user_id)
+    notes = _in_round(everything, since)
+    return {"notes": notes, "modes": await _mode_rows(session, token.user_id, notes),
+            "hidden": len(everything) - len(notes)}
 
 
 @router.put("/review/modes")
@@ -978,7 +1002,7 @@ async def cluster_review_notes(payload: ClusterIn, token: RequireSuperuser, sess
         unpack_vector,
     )
 
-    notes = [n for n in await _reviewed_notes(session, token.user_id)
+    notes = [n for n in _in_round(await _reviewed_notes(session, token.user_id), payload.since)
              if n["note"].strip() and (payload.include_passed or n["passed"] is not True)]
     if len(notes) < MIN_NOTES_TO_CLUSTER:
         return {"points": [], "clusters": [], "k": 0, "silhouette": None, "weak": False, "embedded": 0,
