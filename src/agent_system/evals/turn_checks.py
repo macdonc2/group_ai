@@ -27,6 +27,7 @@ FLAGS = {
     "tool_failed": "A tool call reported failure.",
     "search_empty": "A web search came back with no results.",
     "search_ungrounded": "A search query carried a number the model was not given.",
+    "asked_known_location": "The reply asked where the person is, though their stored home area was in the turn.",
 }
 
 _NO_RESULTS = re.compile(r"\bno (instant )?results\b|\bfound 0 results\b", re.I)
@@ -35,6 +36,34 @@ _NO_RESULTS = re.compile(r"\bno (instant )?results\b|\bfound 0 results\b", re.I)
 def search_was_empty(call: dict[str, Any]) -> bool:
     """A search that succeeded and returned nothing, going by what the tool said."""
     return call.get("tool") in SEARCH_TOOLS and bool(_NO_RESULTS.search(str(call.get("result") or "")[:300]))
+
+
+# A question to the person about where they are. Matched only inside a sentence that ends in "?".
+_WHERE_ARE_YOU = re.compile(
+    r"\bwhere (are you|do you live|you(?:'| a)re)\b"
+    r"|\b(what|which)(?:'s| is| are)? (your )?(nearest |closest )?"
+    r"(neighbou?rhood|city|town|area|zip ?code|cross[- ]streets?|intersection|address|location|landmark)\b"
+    r"|\byour (current )?(location|address|zip ?code|neighbou?rhood|cross[- ]streets?)\b",
+    re.I)
+_SENTENCE_END = re.compile(r"[.!?\n]")
+
+
+def home_area_in_turn(trace: dict[str, Any]) -> str:
+    """The stored home area the model was given this turn, or ""."""
+    for r in trace.get("retrievals") or []:
+        if r.get("source") == "home_area":
+            return next((str(h.get("place") or "") for h in r.get("hits") or [] if isinstance(h, dict)), "")
+    return ""
+
+
+def asked_where(response: str) -> bool:
+    """Whether the reply asks the person where they are. A pattern match on questions only:
+    it misses unusual phrasings and cannot tell a needed question (two homes) from a lazy one."""
+    for part in str(response or "").split("?")[:-1]:
+        question = _SENTENCE_END.split(part)[-1]
+        if _WHERE_ARE_YOU.search(question):
+            return True
+    return False
 
 
 def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = None) -> tuple[list[str], dict[str, int]]:
@@ -60,5 +89,7 @@ def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = Non
         turns = [*(earlier or []), {"user": trace.get("user_input"), "response": trace.get("response"), "trace": trace}]
         if any(f.failed and f.turn == len(turns) - 1 for f in check_turns(turns)):
             flags.append("search_ungrounded")
+    if home_area_in_turn(trace) and asked_where(trace.get("response") or ""):
+        flags.append("asked_known_location")
     return flags, {"tool_calls": len(calls), "tool_failures": len(failed),
                    "searches": len(searches), "searches_empty": len(empty)}

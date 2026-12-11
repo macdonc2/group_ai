@@ -76,6 +76,7 @@ A prompt's name is its place in the package: the constant `COORDINATOR` in `prom
 | Name | File | Constant | Used by |
 |---|---|---|---|
 | `loop/chat` | `prompts/loop.py` | `CHAT` | The single-loop chat engine |
+| `loop/home_area` | `prompts/loop.py` | `HOME_AREA` | One line of the loop's per-turn context, when memory holds where the person lives |
 | `fsm/coordinator` | `prompts/fsm.py` | `COORDINATOR` | State machine: writes the reply |
 | `fsm/intent` | `prompts/fsm.py` | `INTENT` | State machine: intent and tool choice |
 | `fsm/planning` | `prompts/fsm.py` | `PLANNING` | State machine: plans |
@@ -150,6 +151,7 @@ A reworded prompt between two eval runs does not make the comparison unfair: the
 |---|---|---|---|---|
 | Date and time | chat loop, journal | per-turn context | one line | timezone falls back to UTC |
 | Stored notes about the person | chat loop | per-turn context | 5 notes, 160 characters each | labelled as data |
+| Stored home area | chat loop | per-turn context | 3 places from the latest "lives in" statement, 160 characters | labelled as data and as possibly out of date; read with a 1.5 second limit, left out on failure |
 | Conversation history | chat (both engines), journal | message history | 16,000 tokens (journal 8,000); 3,000 per message; newest 4 always kept | count of omitted messages is told to the model |
 | The open journal day's entries | journal | per-turn context | 6,000 characters, then a pointer to `read_journal` | owner-scoped query |
 | Graph summary | graph explorer | per-turn context | node and link counts by type, the owner's node, six hubs, the selected node | built from a per-user snapshot |

@@ -73,6 +73,42 @@ def test_only_this_turn_is_judged_not_the_earlier_ones():
 
 def test_every_flag_has_a_description():
     seen = set()
-    for t in (trace("x", search("apple 77 calories", "No results found for it", success=False), error="error"),):
+    for t in (trace("x", search("apple 77 calories", "No results found for it", success=False), error="error"),
+              at_home("Where are you right now?")):
         seen.update(check_turn(t)[0])
     assert seen == set(FLAGS)
+
+
+# -- asking where the person is when their stored home area was in the turn -----------------------
+
+
+def at_home(response: str, place: str = "Fernwood, Springfield") -> dict:
+    t = trace("Where can I get an oil change close by?", response=response)
+    if place:
+        t["retrievals"] = [{"source": "home_area", "query": "", "hits": [{"place": place}]}]
+    return t
+
+
+@pytest.mark.parametrize("reply", [
+    "I have your favourite cafe, but not your starting corner. What's your nearest cross street?",
+    "Happy to help!\n\n**What neighborhood or nearby intersection should I search around?**",
+    "Where are you right now?",
+    "Sure. Which city are you in?",
+    "Can you share your current location?",
+])
+def test_asking_where_the_person_is_when_their_home_area_was_given_is_flagged(reply):
+    assert check_turn(at_home(reply))[0] == ["asked_known_location"]
+
+
+@pytest.mark.parametrize("reply", [
+    "I searched around Fernwood. Speedy Lube on Elm Street is closest. Want directions?",
+    "Your address is not something I store. Here are three shops near Fernwood.",    # a statement, not a question
+    "Which of these three shops should I put on the map?",
+    "Here you go.",
+])
+def test_a_reply_that_uses_the_home_area_is_not_flagged(reply):
+    assert check_turn(at_home(reply))[0] == []
+
+
+def test_asking_is_fine_when_no_home_area_is_stored():
+    assert check_turn(at_home("What's your nearest cross street?", place=""))[0] == []
