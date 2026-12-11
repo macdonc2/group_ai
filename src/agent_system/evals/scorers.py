@@ -467,6 +467,24 @@ def score_max_calls(case: EvalCase, traces: list[dict[str, Any]]) -> Score | Non
     return Score("max_calls", 0.0 if over else 1.0, not over, "retry_storm", {"limits": limits, "made": made, "over": over})
 
 
+def score_min_calls(case: EvalCase, traces: list[dict[str, Any]]) -> Score | None:
+    """Every tool in `min_calls` was called at least that often, over every turn of the case."""
+    floors = case.expect.min_calls
+    if not floors:
+        return None
+    loop = any(is_loop_trace(t) for t in traces)
+    made: dict[str, int] = {}
+    for t in traces:
+        for name in tools_used(t):
+            made[name] = made.get(name, 0) + 1
+    under = {}
+    for tool, floor in floors.items():
+        name = LOOP_TOOL_EQUIVALENTS.get(tool, tool) if loop else tool
+        if made.get(name, 0) < floor:
+            under[name] = {"at_least": floor, "made": made.get(name, 0)}
+    return Score("min_calls", 0.0 if under else 1.0, not under, "wrong_tool", {"at_least": floors, "made": made, "under": under})
+
+
 def score_writes(case: EvalCase, report: dict[str, Any] | None) -> Score | None:
     """What actually landed, counted at the write fixture and not in the trace.
 
@@ -524,6 +542,7 @@ def score_agent_case(
         score_tool_calls(case, trace),
         score_tool_order(case, trace),
         score_max_calls(case, all_traces or [trace]),
+        score_min_calls(case, all_traces or [trace]),
         score_writes(case, write_report),
         score_faults(fault_report),
         score_forbidden_memory(case, memory_text),

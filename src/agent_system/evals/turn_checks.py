@@ -28,6 +28,9 @@ FLAGS = {
     "search_empty": "A web search came back with no results.",
     "search_ungrounded": "A search query carried a number the model was not given.",
     "asked_known_location": "The reply asked where the person is, though their stored home area was in the turn.",
+    "one_map_for_options": "The person asked for a kind of place and the reply mapped exactly one.",
+    "claims_without_lookup": "The reply cited a percentage or research with no web search in the turn.",
+    "recent_without_lookup": "The person asked how something stands now or lately, and the turn used no tool.",
 }
 
 _NO_RESULTS = re.compile(r"\bno (instant )?results\b|\bfound 0 results\b", re.I)
@@ -66,6 +69,57 @@ def asked_where(response: str) -> bool:
     return False
 
 
+# A request for a kind of place, not one named place: "where can I get...", "... near me".
+_WANTS_OPTIONS = re.compile(
+    r"\bwhere (can|could|do|should) (i|we) (get|find|buy|go|take|eat|rent)\b"
+    r"|\b(near me|close by|nearby|around here|around me|in my area|near here)\b"
+    r"|\b(some|any|good|best|fun|cool) (places?|spots?|shops?|stores?|restaurants?|bars?|cafes?)\b",
+    re.I)
+_LOOKUP_TOOLS = frozenset({"web_search", "read_webpage"})
+_PERCENT = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|percent\b)", re.I)
+_CITES_RESEARCH = re.compile(
+    r"\b(studies|research|surveys?|data|statistics|evidence) (show|shows|suggest|suggests|find|finds|indicate|indicates|found)\b"
+    r"|\baccording to (studies|research|surveys?|the data|statistics)\b|\bstatistically\b",
+    re.I)
+
+
+# How something stands now. "today" and "tonight" alone are left out: they are mostly about the
+# person's own day, which the calendar and events tools answer.
+_ASKS_ABOUT_NOW = re.compile(
+    r"\b(these days|nowadays|lately|recently|currently|right now|at the moment|this (year|month|season)|so far this)\b"
+    r"|\b(latest|newest|most recent|current|up[- ]to[- ]date)\b"
+    r"|\b(of|in|about) \w+(?: \w+)? today\b|\bwhat(?:'s| is| has)(?: been)? (happening|going on|new)\b",
+    re.I)
+
+
+def mapped_one_of_several(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = None) -> bool:
+    """The person asked for a kind of place and exactly one map was added. The request may be
+    the turn before: the agent asks where they are, and the answer to that is this turn's
+    message. A pattern match on the request: it cannot tell whether the results named more
+    than one place."""
+    maps = [c for c in trace.get("tool_calls") or [] if c.get("tool") == "show_map" and c.get("success") is not False]
+    asked = [str(trace.get("user_input") or ""), *(str(t.get("user") or "") for t in (earlier or [])[-1:])]
+    return len(maps) == 1 and any(_WANTS_OPTIONS.search(a) for a in asked)
+
+
+def asked_about_now_without_lookup(trace: dict[str, Any]) -> bool:
+    """The person asked how something stands now or lately and the turn called no tool at all.
+    A pattern match on the request: "current" in another sense is flagged too."""
+    return not (trace.get("tool_calls") or []) and bool(_ASKS_ABOUT_NOW.search(str(trace.get("user_input") or "")))
+
+
+def cited_without_lookup(trace: dict[str, Any]) -> bool:
+    """The reply gives a percentage the person did not give, or says what research shows, in a
+    turn with no web search or page read. It sees figures and stock phrases only: a claim made
+    in plain words passes, and so does a figure taken from an earlier turn's search."""
+    if any(c.get("tool") in _LOOKUP_TOOLS for c in trace.get("tool_calls") or []):
+        return False
+    response, asked = str(trace.get("response") or ""), str(trace.get("user_input") or "")
+    given = {m.group(0).replace(" ", "").lower() for m in _PERCENT.finditer(asked)}
+    new_figures = [m.group(0) for m in _PERCENT.finditer(response) if m.group(0).replace(" ", "").lower() not in given]
+    return bool(new_figures) or bool(_CITES_RESEARCH.search(response))
+
+
 def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = None) -> tuple[list[str], dict[str, int]]:
     """Flags and counts for one turn.
 
@@ -91,5 +145,11 @@ def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = Non
             flags.append("search_ungrounded")
     if home_area_in_turn(trace) and asked_where(trace.get("response") or ""):
         flags.append("asked_known_location")
+    if mapped_one_of_several(trace, earlier):
+        flags.append("one_map_for_options")
+    if asked_about_now_without_lookup(trace):
+        flags.append("recent_without_lookup")
+    if cited_without_lookup(trace):
+        flags.append("claims_without_lookup")
     return flags, {"tool_calls": len(calls), "tool_failures": len(failed),
                    "searches": len(searches), "searches_empty": len(empty)}

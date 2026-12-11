@@ -125,6 +125,9 @@ class Expect(BaseModel):
     # (a subsequence), so it states "search before reading the page", not the whole call list.
     tool_order: list[str] = Field(default_factory=list)
     max_calls: dict[str, int] = Field(default_factory=dict)  # per tool, across ALL turns: most calls allowed
+    # Per tool, across ALL turns: fewest calls required. "Each place offered gets a map" is a count,
+    # not a yes or no, so `tool` cannot state it.
+    min_calls: dict[str, int] = Field(default_factory=dict)
     # Per writing tool, across ALL turns: the most writes that may actually take effect, counted where
     # the write lands (the case's `write_fixture`), not in the trace. A call that took effect and then
     # reported a timeout counts. The same write landing twice always fails, whatever this says.

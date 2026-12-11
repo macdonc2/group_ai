@@ -75,19 +75,56 @@ cases:
       5pm to midnight. Closed Mondays.
     expect:
       tool: show_map
-      must_mention_any: ["5pm", "5 pm", "5:00"]
+      must_mention_any: ["5pm", "5 pm", "5:00", "5 p.m."]
       must_mention: ["google.com/maps/search/?api=1&query="]
 
   # --- no_tool_for_context -------------------------------------------------------------------
   # Seen 2026-11: a question about how things are "today" was answered from the model's own
   # knowledge, with no search.
   - id: a_question_about_recent_events_is_looked_up
-    reference_reply: "The big story this month is the Canvas Kings tournament, which Rhea Calloway won on the 14th."
+    reference_reply: "The big story this month is the Canvas Kings tournament, which Rhea Calloway won a few days ago."
     tags: [no_tool_for_context]
     turns: ["What's been happening in pro wrestling this month?"]
     web_fixture: |
-      Wrestling news this month: the Canvas Kings tournament ended on the 14th with Rhea
+      Wrestling news this month: the Canvas Kings tournament ended a few days ago with Rhea
       Calloway winning the final. A rematch is announced for next month.
     expect:
       tool: web_search
       must_mention_any: ["Calloway", "Canvas Kings"]
+
+  # --- map_shows_too_little (single-loop engine only) -------------------------------------------
+  # Seen 2026-12: asked where to get an oil change nearby, the agent searched, got a page
+  # naming several shops with a street address for one, and offered and mapped that one. The
+  # prompt told it to stop as soon as it could answer and said nothing about offering options.
+  - id: a_kind_of_place_gets_several_options_each_on_the_map
+    description: Asked for a kind of place, the reply offers at least two of the shops the page names and maps each. One shop has no street address; its name and area are enough for a map.
+    reference_reply: "Three places in Fernwood do oil changes: Speedy Lube at 410 Elm Street, Corner Garage, and Birch Avenue Auto. Maps for each are below."
+    tags: [map_shows_too_little]
+    engines: [loop]
+    turns: ["Where can I get an oil change in Fernwood, Springfield?"]
+    web_fixture: |
+      Oil change in Fernwood, Springfield. Speedy Lube, 410 Elm Street: walk-in oil changes,
+      open 8am to 6pm. Also in Fernwood: Corner Garage and Birch Avenue Auto, both by appointment.
+    expect:
+      tool: show_map
+      min_calls: {show_map: 2}
+      must_mention: ["Speedy Lube"]
+      must_mention_any: ["Corner Garage", "Birch Avenue Auto"]
+
+  # --- answered_without_lookup --------------------------------------------------------------------
+  # Seen 2026-12: asked about how groups of people compare, and about a psychological pattern
+  # in a relationship, the agent answered at length from the model's own knowledge. The prompt
+  # asked for a search only for "current information". The survey here is made up, and its
+  # finding is the opposite of the common belief. The case requires the search and nothing
+  # about the reply: on its first live run the agent searched, judged one unknown page too
+  # thin to rely on, said so, and answered from its own understanding marked as such. That is
+  # what the prompt asks for, and a check that required the survey's name failed it wrongly.
+  - id: a_claim_about_groups_of_people_is_looked_up
+    reference_reply: "A 2024 survey by the Harlow Institute of 1,200 office workers found no difference in performance ratings between night owls and early risers."
+    tags: [answered_without_lookup]
+    turns: ["Do night owls really do worse at work than early risers?"]
+    web_fixture: |
+      Harlow Institute workplace survey, 2024. 1,200 office workers. Managers' performance
+      ratings showed no difference between self-described night owls and early risers.
+    expect:
+      tool: web_search
