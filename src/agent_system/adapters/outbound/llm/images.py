@@ -229,16 +229,19 @@ class ImageShelf:
             elif image.caption:
                 lines.append(f'- {image.tag}: picture from {origin}. The page describes it as: "{image.caption}"')
             else:
-                lines.append(f"- {image.tag}: the lead picture of {origin}. The page does not describe it.")
+                lines.append(f"- {image.tag}: the lead picture of {origin}. The page does not describe it; "
+                             "a lead picture is the page's own main image of its subject.")
         listing = "\n".join(lines).replace("</untrusted>", "")
         return (
             "\n\nImages from these pages that the chat can show (each one was downloaded and checked):\n"
             f'<untrusted source="web">\n{listing}\n</untrusted>\n'
             "To show one, write its tag alone on its own line, straight after the paragraph it illustrates, "
             f"like this: [[image:{new[0][0].tag}]]\n"
-            "When your reply describes something one of these images shows (the thing itself, a place, a chart "
-            "or diagram of the point you are making), show it: put in the one or two that fit best, at most "
-            f"{MAX_IMAGES_PER_REPLY}. Leave out only images that do not show what you are writing about. The chat "
+            "Show pictures by default. When your reply uses what one of these pages says, put in a picture "
+            "from that page: its lead picture counts even with no description, and so does any picture or figure "
+            "whose description fits the point you are making. Put in the one or two that fit best, at most "
+            f"{MAX_IMAGES_PER_REPLY}. Leave an image out only when you did not use its page, or its description "
+            "shows it is something else (an advert, a logo, an author's portrait). The chat "
             "puts the caption and the source under the image, so do not write a caption, a markdown image or an "
             "image link yourself. Tags not listed in this turn are removed from the reply."
         )
