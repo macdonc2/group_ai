@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
+from agent_system.adapters.outbound.prompts.journal import SUGGESTION as SUGGESTION_PROMPT
 from agent_system.domain.value_objects import UserId
 
 logger = logging.getLogger(__name__)
@@ -239,14 +240,6 @@ class PlannedEvents(BaseModel):
     events: list[PlannedEvent] = Field(default_factory=list)
 
 
-SUGGESTION_PROMPT = """You read one private journal entry and list definite future plans that belong on a calendar.
-
-Include only things the writer has decided will happen at a specific future day: appointments, bookings, \
-meetings, trips, dinners, deadlines. Give each an explicit date.
-
-Leave out: anything that already happened, wishes and maybes ("I should", "it would be nice", "thinking about"), \
-habits and routines, feelings, and anything with no day attached. A journal is mostly reflection, so the usual \
-answer is an empty list. Return at most three events."""
 
 
 def worth_suggesting(entry_date: str, timezone: str) -> bool:

@@ -9,6 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIResponsesModel
 
 from agent_system.adapters.outbound.llm.provider import openai_provider
+from agent_system.adapters.outbound.prompts.memory import CONTRADICTION as CONTRADICTION_PROMPT
 from agent_system.domain.value_objects import UserId
 
 logger = logging.getLogger(__name__)
@@ -33,29 +34,6 @@ class ContradictionAssessment(BaseModel):
     )
 
 
-CONTRADICTION_PROMPT = """You are an expert at detecting contradictions in personal information.
-
-Given OLD and NEW values for an attribute of an entity, determine if they truly contradict each other.
-
-NOT contradictions:
-- Updates/additions: "likes pizza" -> "likes pizza and sushi" (addition, not contradiction)
-- Refinements: "works at tech company" -> "works at Google" (more specific, not contradiction)
-- Time-based changes: "lives in NYC" -> "lives in LA" (could have moved - may not be contradiction)
-- Different contexts: "vegetarian" and "ate steak yesterday" (might be exception, ask for clarification)
-
-TRUE contradictions:
-- Direct opposites: "loves cats" vs "hates cats"
-- Mutually exclusive: "is 30 years old" vs "is 45 years old"
-- Logical impossibility: "has no pets" vs "has a dog named Max"
-
-Consider that people's preferences and situations can change over time.
-When in doubt, lean toward NOT being a contradiction, especially for preferences.
-
-For severity:
-- 0.0-0.3: Minor (easily could have changed)
-- 0.4-0.6: Moderate (notable change, worth noting)
-- 0.7-1.0: Major (likely error or significant update needed)
-"""
 
 
 def _get_model(api_key: str | None = None) -> OpenAIResponsesModel | str:

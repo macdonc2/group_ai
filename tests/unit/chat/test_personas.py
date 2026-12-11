@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agent_system.adapters.outbound.fsm import nodes
 from agent_system.adapters.outbound.llm import agents
-from agent_system.adapters.outbound.llm.persona_voice import BANK, CLOSERS, EVENT_TAGLINES, OFF_THE_RAILS
+from agent_system.adapters.outbound.prompts.persona_voice import BANK, CLOSERS, EVENT_TAGLINES, OFF_THE_RAILS
 from agent_system.adapters.outbound.llm.personas import (
     PERSONAS,
     event_tagline,

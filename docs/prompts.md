@@ -20,7 +20,7 @@ flowchart TD
 
 | Part | Where it comes from | Changes per turn | Versioned |
 |---|---|---|---|
-| Fixed instructions | A constant next to the agent (`INSTRUCTIONS`, `..._PROMPT`) | no | yes, `prompt_contracts.py` |
+| Fixed instructions | A constant in `adapters/outbound/prompts/` | no | yes, `prompt_contracts.py` |
 | Per-turn context | A function decorated with `@agent.instructions` | yes | no (its code is in git; its output is on the trace) |
 | History | `llm/history.py`, `select_history` | yes | no |
 | The request | The person's message, or built in code from typed fields | yes | no |
@@ -30,10 +30,14 @@ flowchart TD
 
 ## The patterns
 
-**1. Fixed instructions are constants, not templates.** Each agent's instructions are one module-level string. There is no template engine. Where a prompt needs a value that is known when the agent is built (which research lane, how many queries), the constant carries a named placeholder and is filled with `str.format`:
+**1. Fixed instructions are constants in one package, not templates.** Each agent's instructions are one string constant in `adapters/outbound/prompts/`, imported by the agent. There is no template engine. Where a prompt needs a value that is known when the agent is built (which research lane, how many queries), the constant carries a named placeholder and is filled with `str.format`:
 
 ```python
-GAP_PLAN_PROMPT = "You are reviewing what the {lane} research lane has established so far. ..."
+# prompts/research.py
+GAP_PLAN = "You are reviewing what the {lane} research lane has established so far. ..."
+
+# research/lanes.py
+from agent_system.adapters.outbound.prompts.research import GAP_PLAN as GAP_PLAN_PROMPT
 agent = make_agent(model, key, system_prompt=GAP_PLAN_PROMPT.format(lane=lane, n=n), output_type=GapPlan)
 ```
 
@@ -65,42 +69,59 @@ A tag or a label helps the model read a prompt. It is not a security boundary; t
 
 ## The prompts
 
-Names are the ones the fingerprint is reported under. Paths are under `src/agent_system/adapters/outbound/`.
+All prompt text is in one package, `src/agent_system/adapters/outbound/prompts/`, with one module per feature. Agents import their text from it; the package holds constants only, with no functions and no imports from the rest of the app.
 
-| Name | Constant | File | Used by |
+A prompt's name is its place in the package: the constant `COORDINATOR` in `prompts/fsm.py` is `fsm/coordinator`. That name is what appears in the snapshot, on eval runs and in a comparison of two runs.
+
+| Name | File | Constant | Used by |
 |---|---|---|---|
-| `loop/chat` | `INSTRUCTIONS` | `llm/chat_agent.py` | The single-loop chat engine |
-| `fsm/coordinator` | `COORDINATOR_SYSTEM_PROMPT` | `llm/agents.py` | State machine: writes the reply |
-| `fsm/intent` | `INTENT_SYSTEM_PROMPT` | `llm/agents.py` | State machine: intent and tool choice |
-| `fsm/planning`, `fsm/react_planning` | `PLANNING_SYSTEM_PROMPT`, `REACT_PLANNING_SYSTEM_PROMPT` | `llm/agents.py` | State machine: plans |
-| `fsm/step_execution`, `fsm/synthesis` | `STEP_EXECUTION_SYSTEM_PROMPT`, `SYNTHESIS_SYSTEM_PROMPT` | `llm/agents.py` | State machine: reasoning steps and their summary |
-| `fsm/tool_selection`, `fsm/knowledge` | `TOOL_SYSTEM_PROMPT`, `KNOWLEDGE_SYSTEM_PROMPT` | `llm/agents.py` | State machine: tool selection, what to remember |
-| `fsm/event_listing`, `fsm/event_listing_task` | `EVENT_LISTING_PROMPT`, `EVENT_LISTING_TASK_PROMPT` | `fsm/nodes.py` | The words around an events listing; the persona voice goes between the two parts |
-| `memory/extraction`, `memory/entity_type` | `KNOWLEDGE_EXTRACTION_PROMPT`, `ENTITY_TYPE_DETECTION_PROMPT` | `llm/knowledge_extractor.py` | People, pets, places and links from a message |
-| `memory/events` | `EVENT_EXTRACTION_PROMPT` | `llm/event_extractor.py` | Events from a message |
-| `memory/contradiction` | `CONTRADICTION_PROMPT` | `llm/contradiction_detector.py` | Does a new fact contradict a stored one |
-| `memory/expertise` | `EXPERTISE_PROMPT` | `llm/expertise_profiler.py` | Expertise profile |
-| `memory/datetime` | `DATETIME_INTERPRETATION_PROMPT` | `llm/datetime_parser.py` | Dates and times in plain words |
-| `journal/agent` | `INSTRUCTIONS` | `llm/journal_agent.py` | The journal's side conversation |
-| `journal/suggestion` | `SUGGESTION_PROMPT` | `llm/journal_memory.py` | Calendar suggestions from an entry |
-| `recipes/agent`, `recipes/house_voice`, `recipes/ring_rules` | `INSTRUCTIONS`, `_HOUSE_VOICE`, `_RING_RULES` | `llm/recipe_agent.py` | Recipe pitches, the default voice, and the rules the voice must keep |
-| `graph/agent` | `INSTRUCTIONS` | `llm/graph_agent.py` | The graph explorer |
-| `groups/summary`, `groups/social_matching` | `GROUP_SUMMARY_PROMPT`, `SOCIAL_MATCHING_PROMPT` | `llm/group_summarizer.py` | Group chat summaries and matching |
-| `chat/title` | `TITLE_SYSTEM_PROMPT` | `llm/title_generator.py` | Conversation titles |
-| `research/narration` | `INSTRUCTIONS` | `research/narration.py` | Deep research: spoken narration |
-| `research/query_plan`, `research/query_plan_guidance` | `QUERY_PLAN_PROMPT`, `QUERY_PLAN_GUIDANCE` | `research/lanes.py` | Deep research: search queries, with per-lane guidance |
-| `research/gap_plan` | `GAP_PLAN_PROMPT` | `research/lanes.py` | Deep research: gaps and follow-up queries |
-| `research/findings`, `research/findings_roles` | `FINDINGS_PROMPT`, `FINDINGS_ROLES` | `research/lanes.py` | Deep research: findings with exact quotes, with per-lane role |
-| `research/tables` | `TABLES_PROMPT` | `research/lanes.py` | Deep research: data tables |
-| `research/synthesis`, `research/report` | `SYNTHESIS_PROMPT`, `REPORT_PROMPT` | `research/writer.py` | Deep research: section plan and the written report |
-| `research/report_persona_rules` | `_REPORT_COMMON` | `llm/personas.py` | Rules added when a persona writes the report |
-| `persona/<name>` | `PERSONAS`, `OFF_THE_RAILS`, `_COMMON`, `BANK` | `llm/personas.py` | Each persona's rules and voice bank (five personas) |
+| `loop/chat` | `prompts/loop.py` | `CHAT` | The single-loop chat engine |
+| `fsm/coordinator` | `prompts/fsm.py` | `COORDINATOR` | State machine: writes the reply |
+| `fsm/intent` | `prompts/fsm.py` | `INTENT` | State machine: intent and tool choice |
+| `fsm/planning` | `prompts/fsm.py` | `PLANNING` | State machine: plans |
+| `fsm/react_planning` | `prompts/fsm.py` | `REACT_PLANNING` | State machine: step-by-step plans |
+| `fsm/step_execution` | `prompts/fsm.py` | `STEP_EXECUTION` | State machine: one reasoning step |
+| `fsm/synthesis` | `prompts/fsm.py` | `SYNTHESIS` | State machine: sums the steps into a reply |
+| `fsm/tool_selection` | `prompts/fsm.py` | `TOOL_SELECTION` | State machine: tool selection |
+| `fsm/knowledge` | `prompts/fsm.py` | `KNOWLEDGE` | State machine: what to remember |
+| `fsm/event_listing` | `prompts/fsm.py` | `EVENT_LISTING` | The words around an events listing (first part) |
+| `fsm/event_listing_task` | `prompts/fsm.py` | `EVENT_LISTING_TASK` | The same prompt's task rules; the persona voice goes between the two parts |
+| `memory/extraction` | `prompts/memory.py` | `EXTRACTION` | People, pets, places and links from a message |
+| `memory/entity_type` | `prompts/memory.py` | `ENTITY_TYPE` | What kind of thing a name is |
+| `memory/events` | `prompts/memory.py` | `EVENTS` | Events from a message |
+| `memory/contradiction` | `prompts/memory.py` | `CONTRADICTION` | Does a new fact contradict a stored one |
+| `memory/expertise` | `prompts/memory.py` | `EXPERTISE` | Expertise profile |
+| `memory/datetime` | `prompts/memory.py` | `DATETIME` | Dates and times in plain words |
+| `journal/agent` | `prompts/journal.py` | `AGENT` | The journal's side conversation |
+| `journal/suggestion` | `prompts/journal.py` | `SUGGESTION` | Calendar suggestions from an entry |
+| `recipes/agent` | `prompts/recipes.py` | `AGENT` | Recipe pitches |
+| `recipes/house_voice` | `prompts/recipes.py` | `HOUSE_VOICE` | The default voice when no persona is chosen |
+| `recipes/ring_rules` | `prompts/recipes.py` | `RING_RULES` | Rules the voice must keep |
+| `graph/agent` | `prompts/graph.py` | `AGENT` | The graph explorer |
+| `groups/summary` | `prompts/groups.py` | `SUMMARY` | Group chat summaries |
+| `groups/social_matching` | `prompts/groups.py` | `SOCIAL_MATCHING` | Matching people in a group |
+| `chat/title` | `prompts/chat.py` | `TITLE` | Conversation titles |
+| `research/narration` | `prompts/research.py` | `NARRATION` | Deep research: spoken narration |
+| `research/query_plan` | `prompts/research.py` | `QUERY_PLAN` | Deep research: search queries |
+| `research/query_plan_guidance` | `prompts/research.py` | `QUERY_PLAN_GUIDANCE` | Per-lane guidance filled into the query prompt |
+| `research/gap_plan` | `prompts/research.py` | `GAP_PLAN` | Deep research: gaps and follow-up queries |
+| `research/findings` | `prompts/research.py` | `FINDINGS` | Deep research: findings with exact quotes |
+| `research/findings_roles` | `prompts/research.py` | `FINDINGS_ROLES` | Per-lane role filled into the findings prompt |
+| `research/tables` | `prompts/research.py` | `TABLES` | Deep research: data tables |
+| `research/synthesis` | `prompts/research.py` | `SYNTHESIS` | Deep research: section plan |
+| `research/report` | `prompts/research.py` | `REPORT` | Deep research: the written report |
+| `research/report_persona_rules` | `prompts/research.py` | `REPORT_PERSONA_RULES` | Rules added when a persona writes the report |
+| `persona/<key>` | `prompts/persona.py`, `prompts/persona_voice.py` | `PERSONAS`, `COMMON`, `OFF_THE_RAILS`, `BANK` | Each persona's rules and voice bank (five personas) |
+
+Two module names need a word: `loop` is the single-loop chat engine and `chat` holds small chat helpers (the title). The names were kept from before the package existed so that every fingerprint stayed the same across the move.
+
+How a persona's rules and a random hand from its voice bank are put together for a reply is code, in `llm/personas.py`. What a prompt's agent is, which tools it has and what it returns is in the agent's own module (`llm/chat_agent.py`, `llm/agents.py`, `research/lanes.py` and so on).
 
 ## Versioning
 
 A prompt decides what an agent does as surely as its code, and a change to one shows in no test that does not call a model. So the wording is fingerprinted, the same way tool wording is.
 
-**What is hashed.** `llm/prompt_contracts.py` holds `PROMPTS`, a list of name → (module, constant). `contracts()` returns a 12-character SHA-256 digest for each entry and for each persona; `digest()` is one digest over all of them. Tool descriptions and argument schemas are hashed separately by `llm/tool_contracts.py`.
+**What is hashed.** Every upper-case string or dict constant in a feature module of the `prompts` package (`prompts.prompt_texts()`), and each persona's rules and voice bank. There is no list to maintain: the package is the list. `llm/prompt_contracts.py` turns each into a 12-character SHA-256 digest (`contracts()`), and `digest()` is one digest over all of them. Tool descriptions and argument schemas are hashed separately by `llm/tool_contracts.py`.
 
 **Where the hash is recorded.**
 
@@ -119,7 +140,7 @@ A reworded prompt between two eval runs does not make the comparison unfair: the
 2. Run the eval suites that cover the feature (the gates `incidents` and `injection`, plus the feature's own suite). They cost money, which is why the test does not run them.
 3. Accept the wording: `python scripts/prompt_contracts.py --update`, and commit the snapshot with the change. Without `--update` the script lists what differs.
 
-**Adding a prompt.** Write it as a module-level constant and add it to `PROMPTS`. A unit test fails for any constant named `...PROMPT...` or `...INSTRUCTIONS...` in the `llm`, `research` and `fsm` packages that is not listed. The test cannot recognise prompt text under another name, such as a voice or rules block appended by an instructions function, so list those by hand (`recipes/house_voice` is one).
+**Adding a prompt.** Add an upper-case constant to the feature's module in `prompts/` (or a new module for a new feature) and import it where the agent is built. It is fingerprinted from then on; the snapshot test fails until the new entry is accepted. Three unit tests keep the package honest: one fails if a module outside the package defines a constant named like a prompt (`...PROMPT...`, `...INSTRUCTIONS...`), one fails if a prompts module contains a function, a class or an import from the app, and one shows that a constant added to the package is picked up without being registered.
 
 **What is not versioned.** Text assembled per turn (the date, stored notes, history, tool results, a persona's random hand) and the eval judge's prompt, which belongs to the scoring side. The per-turn text is not lost: it is on the turn's trace.
 
@@ -153,7 +174,7 @@ Two rules decide where context goes:
 
 ## Writing a new prompt
 
-1. Put the fixed text in a module-level constant named `..._PROMPT` or `INSTRUCTIONS`, next to the agent, and list it in `PROMPTS`.
+1. Put the fixed text in an upper-case constant in the feature's module under `adapters/outbound/prompts/`, and import it where the agent is built. Nothing needs registering.
 2. Give the agent a `name=`; it is the run's name in traces.
 3. If the output has structure, declare a Pydantic `output_type`. Do not describe JSON in words.
 4. Put per-turn values in an `@agent.instructions` function and keep its output short. Give it a limit.

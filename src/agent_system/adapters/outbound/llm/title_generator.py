@@ -6,6 +6,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from agent_system.adapters.outbound.llm.provider import openai_provider
 from typing import Annotated
+from agent_system.adapters.outbound.prompts.chat import TITLE as TITLE_SYSTEM_PROMPT
 
 
 class ConversationTitle(BaseModel):
@@ -17,22 +18,6 @@ class ConversationTitle(BaseModel):
     )]
 
 
-TITLE_SYSTEM_PROMPT = """You generate short, descriptive titles for conversations.
-
-Rules:
-- Keep titles between 3-6 words
-- Make them descriptive of the main topic or intent
-- Use title case
-- Don't use quotes or special characters
-- Be specific, not generic
-
-Examples of good titles:
-- "Python Web Scraping Help"
-- "Morning Coffee Recipe"
-- "React Component Debugging"
-- "Weekend Trip Planning"
-- "Math Homework Questions"
-"""
 
 
 def _get_model_for_title(model_string: str, api_key: str | None = None) -> OpenAIResponsesModel | str:

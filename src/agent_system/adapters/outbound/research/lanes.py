@@ -14,6 +14,22 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_system.adapters.outbound.prompts.research import (
+    FINDINGS as FINDINGS_PROMPT,
+)
+from agent_system.adapters.outbound.prompts.research import (
+    FINDINGS_ROLES,
+    QUERY_PLAN_GUIDANCE,
+)
+from agent_system.adapters.outbound.prompts.research import (
+    GAP_PLAN as GAP_PLAN_PROMPT,
+)
+from agent_system.adapters.outbound.prompts.research import (
+    QUERY_PLAN as QUERY_PLAN_PROMPT,
+)
+from agent_system.adapters.outbound.prompts.research import (
+    TABLES as TABLES_PROMPT,
+)
 from agent_system.adapters.outbound.research import sources as src
 from agent_system.adapters.outbound.research.llm import make_agent
 from agent_system.adapters.outbound.research.schemas import (
@@ -50,69 +66,6 @@ def _sources_block(sources: list[Source], with_snippets: bool = True) -> str:
         if with_snippets and s.snippet:
             lines.append(f"    {s.snippet}")
     return "\n".join(lines)
-
-
-# -- system prompts -----------------------------------------------------------------------
-# Kept as constants so their wording is fingerprinted (llm/prompt_contracts.py). The parts in
-# braces are filled in per lane when the agent is built.
-
-QUERY_PLAN_PROMPT = (
-    "You plan search queries for a research assistant. Return a short list of "
-    "distinct, specific queries. {guidance}"
-)
-
-QUERY_PLAN_GUIDANCE = {
-    "academic": (
-        "Queries for arXiv and Semantic Scholar. Use the field's own terminology, "
-        "name the core methods, include one query for surveys/reviews and one for "
-        "the most recent work. No years, no quotes, no boolean operators."
-    ),
-    "practical": (
-        "Queries for the open web and GitHub aimed at practitioners: libraries, "
-        "frameworks, implementation guides, engineering blog posts, tutorials, "
-        "known pitfalls, production experience. One query should be GitHub-shaped "
-        "(a library or tool name plus what it does)."
-    ),
-    "empirical": (
-        "Queries that surface NUMBERS: benchmarks, leaderboards, reported results, "
-        "ablations, comparisons, error rates, speedups, costs. Use words like "
-        "benchmark, results, comparison, evaluation, performance."
-    ),
-}
-
-GAP_PLAN_PROMPT = (
-    "You are reviewing what the {lane} research lane has established so far. "
-    "Write a tight summary of the findings (5-8 sentences), then list the most "
-    "important GAPS: sub-questions the question needs answered that the findings "
-    "don't cover, conflicts that need a tie-breaker, and claims that rest on one "
-    "source. Then plan {n} NEW search queries aimed squarely at those gaps, "
-    "phrased for the same sources this lane uses. Never repeat ground already covered."
-)
-
-FINDINGS_PROMPT = (
-    "You are {role}. From the sources provided, extract findings that bear on the "
-    "research question. A finding is one claim in your own words, plus `evidence`: one "
-    "span copied character for character from ONE source (cite its id). The evidence is "
-    "checked by a program against the source text and a finding whose evidence is not an "
-    "exact quote is discarded, so never paraphrase, correct or tidy it; use ... to leave "
-    "words out. Prefer specific over general. Skip sources that are off-topic and list "
-    "them as dropped. 6-12 findings."
-)
-
-FINDINGS_ROLES = {
-    "academic": "an academic literature reviewer: precise about methods, datasets and what was actually shown",
-    "practical": "a senior engineer surveying how this is done in practice: tools, libraries, patterns, trade-offs, maturity, gotchas",
-    "empirical": "a meticulous analyst who only reports quantitative results and their conditions",
-}
-
-TABLES_PROMPT = (
-    "You extract quantitative results into small data tables for charting. Rules: "
-    "only numbers that appear in the source text (copy the span into `quote`); "
-    "one table per comparable set (same metric, same unit); 2-8 points per series; "
-    "x values are category labels (model names, methods, years) or numbers; give "
-    "a clear title, axis labels and unit; cite the source ids. If a source has no "
-    "usable numbers, skip it. Return at most 6 tables, best first."
-)
 
 
 async def _plan_queries(question: str, lane: Lane, deps: LaneDeps, n: int) -> list[str]:
