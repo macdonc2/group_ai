@@ -111,7 +111,11 @@ async def test_a_figure_with_no_caption_is_never_offered_even_if_a_page_reader_l
 async def test_a_lead_photo_with_no_description_is_offered_as_exactly_that():
     s = shelf()
     listing = await s.offer([page(candidate(1, caption="", lead=True))])
-    assert "the lead picture of [w1] Harbour story. The page does not describe it." in listing
+    assert "the lead picture of [w1] Harbour story. The page does not describe it; a lead picture is the page's own main image" in listing
+    # the model used to leave undescribed lead pictures out; the offer now says to show them
+    assert "Show pictures by default." in listing
+    assert "its lead picture counts even with no description" in listing
+    assert "Leave an image out only when you did not use its page" in listing
     assert s.offered["img1"].caption == ""
     assert s.offered["img1"].alt == "Image from Harbour story"
 
