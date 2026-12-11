@@ -31,6 +31,7 @@ FLAGS = {
     "one_map_for_options": "The person asked for a kind of place and the reply mapped exactly one.",
     "claims_without_lookup": "The reply cited a percentage or research with no web search in the turn.",
     "recent_without_lookup": "The person asked how something stands now or lately, and the turn used no tool.",
+    "page_failure_unreported": "A page could not be read and the reply does not link to it or say so.",
 }
 
 _NO_RESULTS = re.compile(r"\bno (instant )?results\b|\bfound 0 results\b", re.I)
@@ -120,6 +121,14 @@ def cited_without_lookup(trace: dict[str, Any]) -> bool:
     return bool(new_figures) or bool(_CITES_RESEARCH.search(response))
 
 
+def unreported_page_failures(trace: dict[str, Any]) -> list[str]:
+    """URLs of pages a read_webpage call failed on that the reply does not contain."""
+    response = str(trace.get("response") or "")
+    urls = [str((c.get("arguments") or {}).get("url") or "") for c in trace.get("tool_calls") or []
+            if c.get("tool") == "read_webpage" and c.get("success") is False]
+    return [u for u in dict.fromkeys(urls) if u and u not in response]
+
+
 def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = None) -> tuple[list[str], dict[str, int]]:
     """Flags and counts for one turn.
 
@@ -151,5 +160,7 @@ def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = Non
         flags.append("recent_without_lookup")
     if cited_without_lookup(trace):
         flags.append("claims_without_lookup")
+    if unreported_page_failures(trace):
+        flags.append("page_failure_unreported")
     return flags, {"tool_calls": len(calls), "tool_failures": len(failed),
                    "searches": len(searches), "searches_empty": len(empty)}

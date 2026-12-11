@@ -54,6 +54,7 @@ from agent_system.adapters.outbound.llm.failures import note_failure
 from agent_system.adapters.outbound.llm.images import ImageShelf, images_as_text, place_reply_images
 from agent_system.adapters.outbound.llm.maps import MAX_MAPS_PER_REPLY, with_map_links
 from agent_system.adapters.outbound.llm.personas import persona_suffix
+from agent_system.adapters.outbound.llm.unread_pages import failure_reason, with_unread_pages
 from agent_system.adapters.outbound.prompts.loop import CHAT as INSTRUCTIONS
 from agent_system.adapters.outbound.prompts.loop import HOME_AREA
 from agent_system.adapters.outbound.telemetry import steps as loop_steps
@@ -134,6 +135,7 @@ class ChatDeps:
     history_omitted: int = 0                         # earlier messages of this conversation not shown to the model
     streamed_chars: int = 0                          # reply text already sent to `emit` as it was written
     map_links: list[str] = field(default_factory=list)  # built by show_map; the turn puts them in the reply
+    unread_pages: list[tuple[str, str]] = field(default_factory=list)  # (url, why) for each failed read_webpage
     images: ImageShelf | None = None                 # images this turn may show (llm/images.py); None shows none
     # The turn as readable steps for the chat's trace panel (telemetry/steps.py). Reported only
     # while the reply is being streamed to a UI; `run_chat_loop` switches it on.
@@ -421,6 +423,7 @@ async def read_webpage(ctx: RunContext[ChatDeps], url: str) -> str:
                                                 "images": data.get("images")}])
     else:
         shown = _untrusted("web", _clip(text, MAX_PAGE_CHARS, "the page is longer than shown"))
+        ctx.deps.unread_pages.append((url, failure_reason(text)))  # the turn says so under the reply
     return await _record(ctx, "read_webpage", {"url": url}, ok, shown, started)
 
 
@@ -618,10 +621,43 @@ async def show_map(ctx: RunContext[ChatDeps], place: str, near: str | None = Non
     return await _record(ctx, "show_map", {"place": place, "near": near}, ok, text, started)
 
 
+@chat_agent.tool
+async def my_activity(ctx: RunContext[ChatDeps], date: str | None = None, days_back: int | None = None) -> str:
+    """Read what this person wrote in their journal and asked in chat on a day or over recent
+    days. Use for "what have I been up to today", "what did we talk about yesterday", "what did
+    I write this week". recall_about_topic cannot search by date; this can.
+
+    Args:
+        date: One day as YYYY-MM-DD. Leave empty for today or to use `days_back`.
+        days_back: The last N days ending today (1-31), e.g. 7 for "this past week".
+    """
+    from agent_system.adapters.outbound.llm.activity import day_range, read_activity
+
+    started = time.perf_counter()
+    args = {"date": date, "days_back": days_back}
+    try:
+        today = datetime.now(ZoneInfo(ctx.deps.timezone)).date()
+    except Exception:  # noqa: BLE001 - an unknown timezone name must not break the turn
+        today = datetime.now(ZoneInfo("UTC")).date()
+    try:
+        start, end = day_range(today, date, days_back)
+    except ValueError:
+        return await _record(ctx, "my_activity", args, False, f'Tool failed: "{date}" is not a date. Use YYYY-MM-DD.', started)
+    async with _session(ctx.deps) as session:
+        if session is None:
+            return await _record(ctx, "my_activity", args, False, "Tool failed: past activity is not available.", started)
+        try:
+            text = await read_activity(session, ctx.deps.user_id, ctx.deps.timezone, start, end)
+        except Exception as exc:  # noqa: BLE001 - a failing lookup is a result the model can react to
+            logger.warning("my_activity failed: %s: %s", type(exc).__name__, exc)
+            return await _record(ctx, "my_activity", args, False, f"Tool failed: {type(exc).__name__}", started)
+    return await _record(ctx, "my_activity", args, True, _clip(text, hint="ask for fewer days"), started)
+
+
 TOOL_NAMES = (  # what the loop can call; the eval judge is told these (a unit test keeps it in step)
     "add_to_calendar", "calculate", "get_houston_events", "get_upcoming_events", "list_entities",
-    "read_webpage", "recall_about_topic", "search_internal_docs", "show_map", "summarize_user_knowledge",
-    "web_search",
+    "my_activity", "read_webpage", "recall_about_topic", "search_internal_docs", "show_map",
+    "summarize_user_knowledge", "web_search",
 )
 
 
@@ -808,6 +844,8 @@ async def run_chat_loop(
     placement = await place_reply_images(str(result.output).strip(), deps.images)
     written = placement.text
     response = with_map_links(written, deps.map_links)  # the map link is put there by code, not left to the model
+    mapped = response
+    response = with_unread_pages(response, deps.unread_pages)  # and so is a page it could not read
     if stream and deps.streamed_chars and deps.emit is not None and response != written:
         await deps.emit("response_chunk", "ChatLoop", response[len(written):], {"accumulated_length": len(response)})
     await _close_model_step(deps, "reply")
@@ -818,7 +856,11 @@ async def run_chat_loop(
             "detail": loop_steps.clip_args({
                 "placed": [f"{p.offered.tag}: {p.offered.kind} from {p.offered.page_url}" for p in placement.placed],
                 "removed": placement.removed})})
-    if response != written:
+    if response != mapped:
+        await report_step(deps, {"id": "unread_pages", "kind": "note", "status": loop_steps.OK, "t_ms": deps.now_ms(),
+                                 "text": "Unreadable page noted under the reply by code, not by the model",
+                                 "detail": loop_steps.clip_args([url for url, _ in deps.unread_pages])})
+    if mapped != written:
         await report_step(deps, {"id": "map_links", "kind": "note", "status": loop_steps.OK, "t_ms": deps.now_ms(),
                                  "text": "Map link added to the reply by code, not by the model",
                                  "detail": loop_steps.clip_args(deps.map_links)})
