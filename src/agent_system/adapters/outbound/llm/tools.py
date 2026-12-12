@@ -60,6 +60,47 @@ async def run_tool(name: str, func: Any, *, interceptor: Any = None, **kwargs: A
 
 # ============ Web Search Tool ============
 
+SEARCH_BACKENDS = ("auto", "yahoo", "google")  # tried in order until one gives links that can be opened
+ENOUGH_RESULTS = 3
+
+
+def _opens(url: Any) -> bool:
+    """True for a full http(s) address. Some engines return their own relative redirect paths
+    ("/go/v1/..."), which nothing downstream can open or cite."""
+    from agent_system.adapters.outbound.llm.context import valid_web_url
+
+    return valid_web_url(url)
+
+
+def usable_search_results(text_search: Any, backends: tuple[str, ...] = SEARCH_BACKENDS) -> list[dict]:
+    """Results whose link can be opened, from the first engines that give enough of them.
+
+    `text_search(backend)` returns raw results or raises. A failing engine, or one whose links
+    are all unusable, is skipped and the next is tried; what was usable so far is kept.
+    """
+    kept: list[dict] = []
+    seen: set[str] = set()
+    for backend in backends:
+        try:
+            raw = text_search(backend) or []
+        except Exception as exc:  # noqa: BLE001 - "no results" is raised too; the next engine may have some
+            logger.info("web search engine %s gave nothing: %s", backend, type(exc).__name__)
+            continue
+        usable = 0
+        for item in raw:
+            url = str(item.get("href") or item.get("link") or "").strip()
+            if not _opens(url) or url in seen:
+                continue
+            seen.add(url)
+            kept.append(item)
+            usable += 1
+        if raw and not usable:
+            logger.warning("web search engine %s returned %d results with no usable link", backend, len(raw))
+        if len(kept) >= ENOUGH_RESULTS:
+            break
+    return kept
+
+
 async def web_search(query: str, num_results: int = 5) -> ToolResult:
     """Search the web using DuckDuckGo text search.
     
@@ -74,16 +115,13 @@ async def web_search(query: str, num_results: int = 5) -> ToolResult:
     """
     try:
         from ddgs import DDGS
-        
-        # Run in thread pool since DDGS is synchronous
-        def do_search():
+
+        def text_search(backend: str) -> list[dict]:
             with DDGS() as ddgs:
-                # Use text search for actual web results
-                results = list(ddgs.text(query, max_results=min(num_results, 10)))
-                return results
-        
-        # Run synchronous search in thread pool
-        results = await asyncio.get_event_loop().run_in_executor(None, do_search)
+                return list(ddgs.text(query, max_results=min(num_results, 10), backend=backend))
+
+        # The library is synchronous: run it in the thread pool.
+        results = await asyncio.get_event_loop().run_in_executor(None, usable_search_results, text_search)
         
         if not results:
             return ToolResult(
