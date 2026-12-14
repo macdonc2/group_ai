@@ -97,6 +97,9 @@ spec:
               value: {{ .Values.env.LANGSMITH_PROJECT | default "agent-app" | quote }}
             - name: LANGSMITH_EXPORT_FOR
               value: {{ .Values.env.LANGSMITH_EXPORT_FOR | default "superusers" | quote }}
+            # Most paid web searches chat may use in a calendar month; "0" turns them off.
+            - name: SERPAPI_MONTHLY_CAP
+              value: {{ .Values.env.SERPAPI_MONTHLY_CAP | default "50" | quote }}
           
           envFrom:
             - secretRef:
@@ -109,6 +112,11 @@ spec:
             # removed (which turns the export off) without touching anything else
             - secretRef:
                 name: langsmith-secrets
+                optional: true
+            # SERPAPI_API_KEY, for the paid web search used only when the free engines return
+            # nothing. Optional: without the secret, search uses the free engines alone.
+            - secretRef:
+                name: serpapi-secrets
                 optional: true
           
           resources:

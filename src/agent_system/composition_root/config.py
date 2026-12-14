@@ -154,6 +154,8 @@ class Settings(BaseSettings):
 
     # Web reading for the chat agent
     web_read_pages: int = Field(default=3, description="How many top web_search results to open and read")
+    serpapi_api_key: str | None = Field(default=None, description="Optional: paid web search, used only when the free engines return nothing")
+    serpapi_monthly_cap: int = Field(default=50, description="Most paid web searches chat may use in a calendar month (UTC); 0 turns it off")
     web_js_render: bool = Field(default=True, description="Render JavaScript pages in headless Chromium when Playwright is installed")
     chat_images: bool = Field(default=True, description="Let loop-engine chat replies show images from the web pages they read")
 

@@ -73,11 +73,13 @@ from agent_system.adapters.outbound.persistence.research_models import (
 from agent_system.adapters.outbound.persistence.research_repositories import (
     SQLAlchemyResearchRepository,
 )
+from agent_system.adapters.outbound.persistence.search_usage_models import SearchUsageModel
 
 __all__ = [
     # Database
     "Base",
     "Database",
+    "SearchUsageModel",
     # Models
     "UserModel",
     "ConversationModel",
