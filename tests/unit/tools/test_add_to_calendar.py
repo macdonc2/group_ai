@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -153,7 +154,9 @@ async def test_several_events_tentative_with_all_day_fallback(wire):
     titles = [c[0] for c in _FakeSync.created]
     assert titles[0].startswith("Punk Rock Garage Sale") and titles[1] == "urbanCHEF cooking class" and titles[2] == "Asiatown food crawl"
     crawl_start = _FakeSync.created[2][1]
-    assert crawl_start.weekday() in (5, 6) and crawl_start.hour == 0 and crawl_start >= datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    # "Today" is the person's own day, not the day on the machine running the test.
+    local_today = datetime.now(ZoneInfo("America/Chicago")).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    assert crawl_start.weekday() in (5, 6) and crawl_start.hour == 0 and crawl_start >= local_today
     assert "3 events" in r.message and "tentative" in r.message and "all day" in r.message
     assert r.data["tentative"] is True and len(r.data["events"]) == 3
 
