@@ -144,7 +144,14 @@ async def web_search(query: str, num_results: int = 5) -> ToolResult:
 
         # The library is synchronous: run it in the thread pool.
         results = await asyncio.get_event_loop().run_in_executor(None, usable_search_results, text_search)
-        
+
+        if not results:
+            # Every free engine came back empty: one paid search, if a key is set and the month's cap allows.
+            from agent_system.adapters.outbound.llm.paid_search import paid_search_results
+
+            paid = await paid_search_results(query, min(num_results, 10))
+            results = [r for r in paid if _opens(r.get("href"))]
+
         if not results:
             return ToolResult(
                 success=True,
