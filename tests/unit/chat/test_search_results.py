@@ -37,21 +37,46 @@ def test_relative_redirect_links_are_dropped_and_the_next_engine_is_tried():
 
 
 def test_an_engine_that_raises_is_skipped():
-    search, tried = engines(auto=RuntimeError("No results found."), yahoo=RuntimeError("blocked"), google=GOOD[:2])
-    assert usable_search_results(search) == GOOD[:2]
-    assert tried == ["auto", "yahoo", "google"]
+    search, tried = engines(auto=RuntimeError("No results found."), yahoo=RuntimeError("blocked"), bing=GOOD)
+    assert usable_search_results(search) == GOOD
+    assert tried == ["auto", "yahoo", "bing"]
 
 
 def test_a_few_usable_results_are_kept_while_more_are_sought_without_repeats():
-    search, tried = engines(auto=[GOOD[0], *REDIRECTS], yahoo=[GOOD[0], GOOD[1]], google=[GOOD[2], GOOD[3]])
+    search, tried = engines(auto=[GOOD[0], *REDIRECTS], yahoo=[GOOD[0], GOOD[1]], yandex=[GOOD[2], GOOD[3]])
     assert usable_search_results(search) == GOOD[:4]
-    assert tried == ["auto", "yahoo", "google"]
+    assert tried == ["auto", "yahoo", "bing", "yandex"]
 
 
-def test_nothing_usable_anywhere_is_an_empty_list():
+def test_too_few_results_are_returned_without_a_second_pass():
+    pauses: list[int] = []
+    search, tried = engines(google=GOOD[:2])
+    assert usable_search_results(search, pause=lambda: pauses.append(1)) == GOOD[:2]
+    assert tried == list(tools.SEARCH_BACKENDS)
+    assert pauses == []
+
+
+def test_a_pass_that_finds_nothing_is_followed_by_one_more_after_a_pause():
+    pauses: list[int] = []
+    calls = {"n": 0}
+
+    def search(backend):
+        calls["n"] += 1
+        if calls["n"] <= len(tools.SEARCH_BACKENDS):
+            raise RuntimeError("No results found.")
+        return GOOD
+
+    assert usable_search_results(search, pause=lambda: pauses.append(1)) == GOOD
+    assert calls["n"] == len(tools.SEARCH_BACKENDS) + 1
+    assert pauses == [1]
+
+
+def test_nothing_usable_anywhere_is_an_empty_list_after_two_passes():
+    pauses: list[int] = []
     search, tried = engines(auto=REDIRECTS, yahoo=[{"title": "x", "href": "javascript:void(0)"}], google=[])
-    assert usable_search_results(search) == []
-    assert len(tried) == 3
+    assert usable_search_results(search, pause=lambda: pauses.append(1)) == []
+    assert tried == list(tools.SEARCH_BACKENDS) * 2
+    assert pauses == [1]
 
 
 async def test_the_tool_reports_no_results_when_every_link_is_unusable(monkeypatch):
@@ -65,6 +90,7 @@ async def test_the_tool_reports_no_results_when_every_link_is_unusable(monkeypat
     async def no_pages(results): raise AssertionError("no page should be read")
 
     monkeypatch.setattr(ddgs, "DDGS", Fake)
+    monkeypatch.setattr(tools, "RETRY_PAUSE_SECONDS", 0)
     monkeypatch.setattr(tools, "_attach_page_text", no_pages)
     result = await tools.web_search("anything")
     assert result.success
