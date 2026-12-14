@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 import urllib.parse
 from datetime import datetime
 from typing import Any
@@ -60,8 +61,13 @@ async def run_tool(name: str, func: Any, *, interceptor: Any = None, **kwargs: A
 
 # ============ Web Search Tool ============
 
-SEARCH_BACKENDS = ("auto", "yahoo", "google")  # tried in order until one gives links that can be opened
+# Tried in order until one gives links that can be opened. From the cluster each engine fails
+# some of the time, and they do not fail together, so the list is long and the order is by how
+# often each one answered when probed.
+SEARCH_BACKENDS = ("auto", "yahoo", "bing", "yandex", "google")
 ENOUGH_RESULTS = 3
+SEARCH_PASSES = 2  # a second pass over the engines only when the first found nothing at all
+RETRY_PAUSE_SECONDS = 1.5
 
 
 def _opens(url: Any) -> bool:
@@ -72,31 +78,47 @@ def _opens(url: Any) -> bool:
     return valid_web_url(url)
 
 
-def usable_search_results(text_search: Any, backends: tuple[str, ...] = SEARCH_BACKENDS) -> list[dict]:
+def usable_search_results(
+    text_search: Any,
+    backends: tuple[str, ...] = SEARCH_BACKENDS,
+    passes: int = SEARCH_PASSES,
+    pause: Any = None,
+) -> list[dict]:
     """Results whose link can be opened, from the first engines that give enough of them.
 
     `text_search(backend)` returns raw results or raises. A failing engine, or one whose links
-    are all unusable, is skipped and the next is tried; what was usable so far is kept.
+    are all unusable, is skipped and the next is tried; what was usable so far is kept. When a
+    whole pass finds nothing, `pause()` is called and the engines are asked once more.
     """
+    if pause is None:
+        def pause() -> None:
+            time.sleep(RETRY_PAUSE_SECONDS)
+
     kept: list[dict] = []
     seen: set[str] = set()
-    for backend in backends:
-        try:
-            raw = text_search(backend) or []
-        except Exception as exc:  # noqa: BLE001 - "no results" is raised too; the next engine may have some
-            logger.info("web search engine %s gave nothing: %s", backend, type(exc).__name__)
-            continue
-        usable = 0
-        for item in raw:
-            url = str(item.get("href") or item.get("link") or "").strip()
-            if not _opens(url) or url in seen:
+    for attempt in range(max(1, passes)):
+        if attempt:
+            logger.warning("web search found nothing on pass %d; asking the engines again", attempt)
+            pause()
+        for backend in backends:
+            try:
+                raw = text_search(backend) or []
+            except Exception as exc:  # noqa: BLE001 - "no results" is raised too; the next engine may have some
+                logger.info("web search engine %s gave nothing: %s", backend, type(exc).__name__)
                 continue
-            seen.add(url)
-            kept.append(item)
-            usable += 1
-        if raw and not usable:
-            logger.warning("web search engine %s returned %d results with no usable link", backend, len(raw))
-        if len(kept) >= ENOUGH_RESULTS:
+            usable = 0
+            for item in raw:
+                url = str(item.get("href") or item.get("link") or "").strip()
+                if not _opens(url) or url in seen:
+                    continue
+                seen.add(url)
+                kept.append(item)
+                usable += 1
+            if raw and not usable:
+                logger.warning("web search engine %s returned %d results with no usable link", backend, len(raw))
+            if len(kept) >= ENOUGH_RESULTS:
+                return kept
+        if kept:
             break
     return kept
 
