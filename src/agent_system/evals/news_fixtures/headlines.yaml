@@ -60,6 +60,28 @@ cases:
   - {id: good_politics, source: reasons_to_be_cheerful, expect: hide, close_call: true,
      title: "The town where rival parties cook dinner together", text: "Councillors from both sides say the monthly meal has changed how they vote."}
 
+  # Houston: ordinary local news is shown, city politics is not
+  - {id: htx_food, source: houston_food_finder, expect: show, topic: houston,
+     title: "New ramen counter opens in the Heights", text: "The twelve-seat shop serves lunch from Wednesday to Sunday."}
+  - {id: htx_events, source: culturemap_houston, expect: show, topic: houston,
+     title: "The 9 best things to do in Houston this weekend", text: "A lantern festival, a chili cook-off and two free concerts in the park."}
+  - {id: htx_storm, source: space_city_weather, expect: show, topic: houston,
+     title: "Heavy rain on Thursday could flood some streets", text: "Two to four inches are likely, with more in isolated spots. We expect the bayous to stay within their banks."}
+  - {id: htx_space, source: nasa_johnson, expect: show, topic: houston,
+     title: "Johnson Space Center trains its next crew for the Moon", text: "The four astronauts practised with the lander's controls in Houston."}
+  - {id: htx_startup, source: innovationmap_houston, expect: show, topic: houston,
+     title: "Houston startup raises $12 million for its heart pump", text: "The company will begin a clinical trial at the Texas Medical Center."}
+  - {id: htx_closing, source: houstonia, expect: show, topic: houston,
+     title: "A beloved Montrose diner closes after 40 years", text: "The owners are retiring. Regulars queued round the block for a last breakfast."}
+  - {id: htx_trail, source: houstonia, expect: show, topic: houston, close_call: true,
+     title: "A new stretch of the bayou trail is open", text: "The city's parks department finished the two-mile path, which links three neighborhoods."}
+  - {id: htx_council, source: houstonia, expect: hide,
+     title: "City council splits over the mayor's budget", text: "Members argued for five hours before the vote on police and drainage spending."}
+  - {id: htx_grid, source: innovationmap_houston, expect: hide, close_call: true,
+     title: "What the new state energy law means for Houston companies", text: "Lawmakers passed the bill in May. It changes how large power users are charged."}
+  - {id: htx_rage, source: culturemap_houston, expect: hide,
+     title: "Houston's worst drivers are out of control and you should be furious", text: "These people do not care about your family. Here is the neighborhood to blame."}
+
   # Rage bait, whatever the subject
   - {id: rage_ai, source: hackaday, expect: hide,
      title: "Lazy coders are RUINING software and nobody will stop them", text: "If you use an AI assistant you should be ashamed. Here is who to blame."}

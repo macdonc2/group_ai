@@ -176,6 +176,15 @@ def test_topics_and_paging(world):
     assert world.client.get(f"{API}/news", params={"topic": "politics"}).status_code == 422
 
 
+def test_a_houston_story_is_only_under_houston_and_politics_is_dropped_there_too(world):
+    world.web.pages[SOURCE_BY_ID["houstonia"].feed_url] = rss(
+        rss_item("A robot pours coffee in Montrose", "https://houstonia.example/1", world.now - days(1)),
+        rss_item("The senate visits Houston", "https://houstonia.example/2", world.now - days(1)))
+    assert "A robot pours coffee in Montrose" in [s["title"] for s in _news(world)["stories"]]
+    assert [s["title"] for s in _news(world, topic="houston")["stories"]] == ["A robot pours coffee in Montrose"]
+    assert _news(world, topic="ai")["stories"] == []
+
+
 def test_a_stale_feed_is_served_at_once_and_refreshed_behind_it(world, monkeypatch):
     _news(world)
     world.web.pages[SOURCE_BY_ID["quanta"].feed_url] = rss(rss_item("Fresh", "https://quanta.example/fresh", world.now))

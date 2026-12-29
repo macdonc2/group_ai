@@ -23,11 +23,17 @@ appeared; a hidden story has no other way back.
 
 The list is `SOURCES` in `domain/news/sources.py`, and that file is the only place to change it.
 Delete an entry and its stories stop being shown; add one and it is read the next time
-someone opens the feed. Each source has a usual topic: `science`, `technology`, `ai`, `good_news`
-or `funny`.
+someone opens the feed. Each source has a usual topic: `science`, `technology`, `ai`, `good_news`,
+`funny` or `houston`.
 
 The list is the first thing that keeps politics out: no general news outlets and no social media.
 The filter below catches the stories a listed site publishes all the same.
+
+**Houston** is a place, not a subject. Every story from a Houston source is served under Houston, and only
+those, whatever topic the model gave (`placed` in `domain/news/filter.py`), so local food and events do not
+fill Good news. They are in All too. The sources cover weather, food, events, space and local business.
+The newspaper, the TV stations and public radio are left out, because they carry crime and city politics. A story that
+NASA's main feed and Johnson Space Center's both carry is kept once, under whichever was read first.
 
 Read live on 2026-12-29: 12 of the 13. The Daily WTF's feed redirects to feeds.feedburner.com,
 which the test machine could not reach. That machine needs a proxy, so the run used a plain HTTP

@@ -2,7 +2,8 @@
 delete its entry (its stored stories stop being shown); to add one, add an entry.
 
 Chosen for the subjects, not the volume: no general news outlets, no social media and no
-sites whose front page follows politics. Single stories are checked in `filter.py`.
+sites whose front page follows politics. For Houston that leaves out the newspaper, the TV stations
+and public radio, which carry crime and city politics. Single stories are checked in `filter.py`.
 """
 
 from agent_system.domain.news.models import NewsSource, Topic
@@ -41,6 +42,20 @@ SOURCES: tuple[NewsSource, ...] = (
                feed_url="https://xkcd.com/atom.xml", homepage="https://xkcd.com"),
     NewsSource(id="daily_wtf", name="The Daily WTF", topic=Topic.FUNNY,
                feed_url="https://syndication.thedailywtf.com/TheDailyWtf", homepage="https://thedailywtf.com"),
+    # Houston: weather, food, events, space and local business
+    NewsSource(id="space_city_weather", name="Space City Weather", topic=Topic.HOUSTON,
+               feed_url="https://spacecityweather.com/feed/", homepage="https://spacecityweather.com"),
+    NewsSource(id="culturemap_houston", name="CultureMap Houston", topic=Topic.HOUSTON,
+               feed_url="https://houston.culturemap.com/feeds/feed.rss", homepage="https://houston.culturemap.com"),
+    NewsSource(id="houstonia", name="Houstonia", topic=Topic.HOUSTON,
+               feed_url="https://www.houstoniamag.com/feed", homepage="https://www.houstoniamag.com"),
+    NewsSource(id="houston_food_finder", name="Houston Food Finder", topic=Topic.HOUSTON,
+               feed_url="https://houstonfoodfinder.com/feed/", homepage="https://houstonfoodfinder.com"),
+    NewsSource(id="innovationmap_houston", name="InnovationMap Houston", topic=Topic.HOUSTON,
+               feed_url="https://houston.innovationmap.com/feeds/feed.rss", homepage="https://houston.innovationmap.com"),
+    NewsSource(id="nasa_johnson", name="NASA Johnson Space Center", topic=Topic.HOUSTON,
+               feed_url="https://www.nasa.gov/centers-and-facilities/johnson/feed/",
+               homepage="https://www.nasa.gov/johnson/"),
 )
 
 SOURCE_BY_ID: dict[str, NewsSource] = {source.id: source for source in SOURCES}

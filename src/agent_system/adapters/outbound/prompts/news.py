@@ -18,6 +18,7 @@ topic: the closest one. What the story is about counts, not the site it came fro
 - ai: artificial intelligence and machine learning, including research that is mainly about a model
 - good_news: people, animals or communities doing well, when science or technology is not the point
 - funny: written to amuse
+- houston: every story from a site whose usual topic is houston, whatever it is about, and no other story
 
 politics: how much of the story is politics.
 - none: no government, law or political figure matters to it.
