@@ -29,6 +29,7 @@ from agent_system.adapters.inbound.api.routes import (
     groups_router,
     journal_router,
     knowledge_router,
+    news_router,
     plans_router,
     recipes_router,
     research_router,
@@ -208,6 +209,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(groups_router, prefix="/api/v1")
     app.include_router(journal_router, prefix="/api/v1")
     app.include_router(knowledge_router, prefix="/api/v1")
+    app.include_router(news_router, prefix="/api/v1")
     app.include_router(plans_router, prefix="/api/v1")
     app.include_router(recipes_router, prefix="/api/v1")
     app.include_router(research_router, prefix="/api/v1")
