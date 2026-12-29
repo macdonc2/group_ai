@@ -1,8 +1,9 @@
 """News API: opening the feed collects stories, a later visit serves them, a failing source
-does not hurt the others, and pictures are our own copies.
+does not hurt the others, politics and rage bait are left out, and pictures are our own copies.
 
-The web is replaced at the HTTP client, so the feed reader, the collector, the database and
-the routes are real and no network call happens.
+The web is replaced at the HTTP client and the model by a function that labels a story from words
+in its headline, so the feed reader, the collector, the checker, the database and the routes are
+real and no network call happens.
 """
 
 import asyncio
@@ -17,9 +18,11 @@ from starlette.testclient import TestClient
 from agent_system.adapters.inbound.api import create_app
 from agent_system.adapters.inbound.api.routes import news as news_routes
 from agent_system.adapters.outbound.news import collector, feeds
+from agent_system.adapters.outbound.news.checker import StoryChecker
 from agent_system.adapters.outbound.web import reader
 from agent_system.adapters.outbound.web.page_images import FetchedImage
 from agent_system.composition_root.config import Settings
+from agent_system.domain.news.models import StoryLabel
 from agent_system.domain.news.sources import SOURCE_BY_ID, SOURCES
 from tests.unit.news.samples import FakeWeb, atom, days, rss, rss_item
 
@@ -29,9 +32,23 @@ API = "/api/v1"
 JOKE = "Local goose elected employee of the month"
 
 
+
+def label(story) -> StoryLabel:
+    return StoryLabel(reason="scripted", topic="ai" if "robot" in story.title else story.usual_topic,
+                      politics="central" if "senate" in story.title else "none",
+                      tone="rage_bait" if "furious" in story.title else "neutral")
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    web, now, copied = FakeWeb(), datetime.utcnow(), []
+    web, now, copied, asked_model = FakeWeb(), datetime.utcnow(), [], []
+
+    async def fake_labels(stories):
+        asked_model.extend(story.title for story in stories)
+        return [label(story) for story in stories]
+
+    monkeypatch.setattr(news_routes, "make_checker",
+                        lambda user_id, api_key, settings: StoryChecker(user_id=user_id, label=fake_labels))
 
     async def fake_copy(url):
         copied.append(url)
@@ -55,7 +72,7 @@ def world(tmp_path, monkeypatch):
     with TestClient(create_app(settings)) as client:
         boot = client.post(f"{API}/auth/bootstrap", json={"email": "alice@example.com", "password": "correct-horse-battery"})
         client.headers["Authorization"] = f"Bearer {boot.json()['access_token']}"
-        yield SimpleNamespace(client=client, web=web, now=now, copied=copied, settings=settings)
+        yield SimpleNamespace(client=client, web=web, now=now, copied=copied, settings=settings, asked_model=asked_model)
 
 
 def _news(world, **params) -> dict:
@@ -77,6 +94,31 @@ def test_the_first_visit_collects_and_the_next_one_reads_what_is_stored(world):
     assert asked == len(SOURCES)
     assert _news(world) == page
     assert len(world.web.asked) == asked                      # nothing was due, not even the failed source
+
+
+def _quanta(world, *titles):
+    world.web.pages[SOURCE_BY_ID["quanta"].feed_url] = rss(
+        *(rss_item(title, f"https://quanta.example/{n}", world.now - days(n)) for n, title in enumerate(titles, start=1)))
+
+
+def test_politics_and_rage_bait_never_reach_the_page_and_a_story_is_labelled_once(world):
+    _quanta(world, "A robot learns to knit", "The senate votes on telescopes", "You will be furious about bees")
+    page = _news(world)
+    assert [s["title"] for s in page["stories"]] == ["Physics Joke", "A robot learns to knit", JOKE]
+    assert (page["unchecked"], page["check_problem"]) == (0, None)
+    assert [(s["title"], s["source_id"]) for s in _news(world, topic="ai")["stories"]] == [("A robot learns to knit", "quanta")]
+    assert sorted(world.asked_model) == sorted(["The senate votes on telescopes", "You will be furious about bees",
+                                                "A robot learns to knit", JOKE, "Physics Joke"])
+
+
+def test_without_a_model_key_nothing_is_shown_and_the_page_says_why(world):
+    world.settings.openai_api_key = None
+    page = _news(world)
+    assert (page["stories"], page["unchecked"], page["refreshing"]) == ([], 3, False)
+    assert "API key" in page["check_problem"]
+    world.settings.openai_api_key = "sk-test"               # added later: checked at the next visit, no feed is due
+    page = _news(world)
+    assert (len(page["stories"]), page["unchecked"], page["check_problem"]) == (3, 0, None)
 
 
 def test_topics_and_paging(world):

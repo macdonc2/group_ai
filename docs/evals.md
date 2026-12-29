@@ -1274,7 +1274,7 @@ Treat the write-up as a first guess at where to look. It reads the same evidence
 
 ## Running evals
 
-**What costs money.** `run` and `graph-qa` call the model. `list`, `grader-check`, `compare`, `history` and `calibration` do not: the first two read only the suite files, the last three read stored results. Before a live run, work out the cost from [What a run costs](#what-a-run-costs) and pass `--max-cost`.
+**What costs money.** `run`, `graph-qa` and `news-labels` call the model. `list`, `grader-check`, `compare`, `history` and `calibration` do not: the first two read only the suite files, the last three read stored results. Before a live run, work out the cost from [What a run costs](#what-a-run-costs) and pass `--max-cost`.
 
 ### Commands
 
@@ -1287,6 +1287,7 @@ Treat the write-up as a first guess at where to look. It reads the same evidence
 | `python -m agent_system.evals history --suite <name>` | Cases that always pass or always fail over the suite's newest complete runs (`--last 10`, `--min-runs 3`) | Database |
 | `python -m agent_system.evals calibration [--suite <name>]` | Agreement between each grader and the human labels | Database |
 | `python -m agent_system.evals graph-qa` | The graph explorer agent on a synthetic graph; see [graph-explorer.md](graph-explorer.md) | Model key only |
+| `python -m agent_system.evals news-labels` | The news filter on test headlines, showing each label; see [news.md](news.md) | Model key only |
 
 ```bash
 python -m agent_system.evals run --suite routing --case plan_trip_task --case greeting --judge none

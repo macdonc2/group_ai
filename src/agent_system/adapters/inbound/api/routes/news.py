@@ -1,4 +1,4 @@
-"""News API: stories from a fixed list of feeds, newest first.
+"""News API: stories from a fixed list of feeds, newest first, without politics and rage bait.
 
 Every route needs a signed-in user; the stories themselves are the same for everyone. No
 request can name an address to fetch: the feeds are listed in `domain/news/sources.py`, and a
@@ -21,18 +21,29 @@ from agent_system.adapters.inbound.api.dependencies import (
     SessionDep,
     SettingsDep,
     get_database,
+    user_api_key,
 )
+from agent_system.adapters.outbound.news.checker import StoryChecker, concerns, due_for_label
 from agent_system.adapters.outbound.news.collector import due_sources, start_refresh
-from agent_system.adapters.outbound.persistence.news_models import NewsImageModel, NewsStoryModel
+from agent_system.adapters.outbound.persistence import SQLAlchemyUserRepository
+from agent_system.adapters.outbound.persistence.news_models import (
+    NewsImageModel,
+    NewsLabelModel,
+    NewsStoryModel,
+)
 from agent_system.adapters.outbound.persistence.news_repository import SQLAlchemyNewsRepository
 from agent_system.adapters.outbound.web.page_images import FetchedImage
+from agent_system.composition_root.config import Settings
 from agent_system.domain.news.models import Topic
 from agent_system.domain.news.sources import SOURCE_BY_ID, SOURCES
+from agent_system.domain.value_objects import UserId
 
 router = APIRouter(prefix="/news", tags=["news"])
 logger = logging.getLogger(__name__)
 
 _FIRST_WAIT_S = 5.0                        # how long the very first visitor waits for stories
+NO_KEY = "Stories are checked by a model before they are shown, and there is no OpenAI API key. " \
+         "Add one under Settings → API key."
 _IMAGE_RETRY = timedelta(hours=6)          # before a picture that could not be copied is tried again
 _image_slots = asyncio.Semaphore(4)
 
@@ -44,14 +55,16 @@ class StoryRead(BaseModel):
     url: str                      # the article, on its own site
     source_id: str
     source: str
-    topic: Topic
+    topic: Topic                  # the story's own, as labelled; it can differ from its source's
     published_at: datetime
     has_image: bool               # GET /news/{id}/image is worth asking for
 
 
 class NewsPage(BaseModel):
     stories: list[StoryRead]
-    refreshing: bool              # newer stories are being collected; ask again in a few seconds
+    refreshing: bool              # newer stories are being collected or checked; ask again in a few seconds
+    unchecked: int                # stories held back because no model has labelled them yet, whatever their topic
+    check_problem: str | None     # why that is, when it will not sort itself out in a moment
 
 
 class SourceRead(BaseModel):
@@ -69,10 +82,10 @@ def _utc(when: datetime) -> datetime:
     return when.replace(tzinfo=UTC)
 
 
-def _read(row: NewsStoryModel) -> StoryRead:
+def _read(row: NewsStoryModel, topic: Topic) -> StoryRead:
     source = SOURCE_BY_ID[row.source_id]
     return StoryRead(id=row.id, title=row.title, summary=row.summary, url=row.url, source_id=source.id,
-                     source=source.name, topic=source.topic, published_at=_utc(row.published_at),
+                     source=source.name, topic=topic, published_at=_utc(row.published_at),
                      has_image=row.image_url is not None)
 
 
@@ -84,24 +97,43 @@ async def list_news(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=100_000),
 ) -> NewsPage:
-    """Stored stories, newest first. Sources that are due are read in the background; only a
-    request that would otherwise come back empty waits for them, and not for long."""
+    """Stored stories that passed the check, newest first. Sources that are due are read in the
+    background and new stories are labelled there; only a request that would otherwise come back
+    empty waits for that, and not for long."""
     db = get_database()
-    sources = [source.id for source in SOURCES if topic is None or source.topic is topic]
+    sources = [source.id for source in SOURCES]
 
-    async def stored() -> list[NewsStoryModel]:
+    async def stored() -> tuple[list[tuple[NewsStoryModel, Topic]], list[tuple[NewsStoryModel, NewsLabelModel | None]]]:
         async with db.session() as session:
-            return await SQLAlchemyNewsRepository(session).latest(sources, limit=limit, offset=offset)
+            repo = SQLAlchemyNewsRepository(session)
+            return await repo.latest(sources, topic=topic, limit=limit, offset=offset), await repo.unlabelled(sources)
 
     async with db.session() as session:
         states = await SQLAlchemyNewsRepository(session).feed_states()
-    rows = await stored()
-    due = due_sources(states, datetime.utcnow(), settings.news_refresh_hours)
-    refresh = start_refresh(db, due) if due else None
-    if refresh is not None and not rows and offset == 0:
-        await asyncio.wait([refresh], timeout=_FIRST_WAIT_S)
-        rows = await stored()
-    return NewsPage(stories=[_read(row) for row in rows], refreshing=refresh is not None and not refresh.done())
+        api_key = user_api_key(await SQLAlchemyUserRepository(session).get(UserId.from_string(current_user_id)), settings)
+    rows, unchecked = await stored()
+    now = datetime.utcnow()
+    due = due_sources(states, now, settings.news_refresh_hours)
+    refresh = None
+    if due or (api_key and due_for_label(unchecked, now, current_user_id)):
+        checker = make_checker(current_user_id, api_key, settings) if api_key else None
+        refresh = start_refresh(db, due, checker)
+        if not rows and offset == 0:
+            await asyncio.wait([refresh], timeout=_FIRST_WAIT_S)
+            rows, unchecked = await stored()
+    failed = max((label for _, label in unchecked if label is not None and concerns(label, current_user_id)),
+                 key=lambda label: label.tried_at, default=None)
+    problem = (failed.note if failed else None) if api_key else NO_KEY
+    return NewsPage(stories=[_read(row, label) for row, label in rows],
+                    refreshing=refresh is not None and not refresh.done(),
+                    unchecked=len(unchecked), check_problem=problem if unchecked else None)
+
+
+def make_checker(user_id: str, api_key: str, settings: Settings) -> StoryChecker:
+    """The model that labels new stories, on this person's key (a seam for tests)."""
+    from agent_system.adapters.outbound.llm.agents import _get_model
+
+    return StoryChecker(user_id=user_id, model=_get_model(settings.news_label_model or settings.fallback_model, api_key))
 
 
 @router.get("/sources")

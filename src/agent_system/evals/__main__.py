@@ -294,6 +294,27 @@ async def _run_graph_qa(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_news_labels(args: argparse.Namespace) -> int:
+    from agent_system.adapters.outbound.llm.agents import _get_model
+    from agent_system.composition_root.config import get_settings
+    from agent_system.evals.news_labels import passed, run_news_labels
+
+    s = get_settings()
+    key = s.eval_openai_api_key or s.openai_api_key
+    if not key:
+        print("Set EVAL_OPENAI_API_KEY or OPENAI_API_KEY to run news-labels.")
+        return 2
+    results = await run_news_labels(
+        model=_get_model(args.model or s.news_label_model or s.fallback_model, key), repeats=args.repeats)
+    for case, label in results:
+        mark = "ok   " if passed(case, label) else "WRONG"
+        said = f"politics {label.politics}, tone {label.tone}, topic {label.topic}: {label.reason}" if label else "no label"
+        print(f"{mark} {case.expect}{' (close call)' if case.close_call else ''}  {case.title}\n      {said}")
+    good = sum(passed(case, label) for case, label in results)
+    print(f"\n{good}/{len(results)} as expected")
+    return 1 if args.fail_under is not None and good / len(results) < args.fail_under else 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m agent_system.evals")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -336,6 +357,10 @@ def main() -> None:
     gq.add_argument("--model", help="Override the model, e.g. openai:gpt-5.6-luna")
     gq.add_argument("--verbose", action="store_true", help="Print every answer, not just failures")
     gq.add_argument("--fail-under", type=float, help="Exit 1 when pass rate is below this (CI gate)")
+    nl = sub.add_parser("news-labels", help="Label test headlines and show which ones the news filter would hide")
+    nl.add_argument("--repeats", type=int, default=1)
+    nl.add_argument("--model", help="Override the model, e.g. openai:gpt-6-astra")
+    nl.add_argument("--fail-under", type=float, help="Exit 1 when the share as expected is below this")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
@@ -360,6 +385,8 @@ def main() -> None:
         sys.exit(asyncio.run(_calibration(args)))
     if args.cmd == "graph-qa":
         sys.exit(asyncio.run(_run_graph_qa(args)))
+    if args.cmd == "news-labels":
+        sys.exit(asyncio.run(_run_news_labels(args)))
     sys.exit(asyncio.run(_run(args)))
 
 

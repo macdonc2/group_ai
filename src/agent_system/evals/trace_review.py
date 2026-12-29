@@ -40,8 +40,8 @@ SETTLED_AFTER = 20
 
 
 # Features whose turns share one conversation id only as a storage bucket ("recipes",
-# "graph-explorer"); each turn there is a separate request and is reviewed alone.
-SINGLE_TURN_SOURCES = frozenset({"recipes", "graph"})
+# "graph-explorer", "news"); each turn there is a separate request and is reviewed alone.
+SINGLE_TURN_SOURCES = frozenset({"recipes", "graph", "news"})
 
 
 @dataclass(frozen=True)

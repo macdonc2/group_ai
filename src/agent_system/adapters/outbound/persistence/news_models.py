@@ -1,4 +1,4 @@
-"""SQLAlchemy models for the News feature: stories, their pictures and each feed's last visit.
+"""SQLAlchemy models for the News feature: stories, their labels and pictures, and each feed's last visit.
 
 Imported from `persistence/__init__.py` so `Base.metadata.create_all` at startup creates the
 tables; there is no migration tool in this project, so these are new tables.
@@ -28,6 +28,23 @@ class NewsStoryModel(Base):
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # never sent to the browser
     published_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class NewsLabelModel(Base):
+    """What the model said about a story (`domain/news/models.py: StoryLabel`). Its own table, as a new
+    column on `news_stories` would not reach a database that already has that table.
+    A row without a topic records a failed attempt: the story stays hidden and is tried again later."""
+
+    __tablename__ = "news_labels"
+
+    story_id: Mapped[str] = mapped_column(String(36), ForeignKey("news_stories.id", ondelete="CASCADE"), primary_key=True)
+    topic: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    politics: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    tone: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    note: Mapped[str] = mapped_column(String(300))              # the model's reason, or why the attempt failed
+    tried_at: Mapped[datetime] = mapped_column(DateTime)
+    # Whose model access failed (no credits, a rejected key); None when the story itself was the trouble.
+    failed_for: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class NewsImageModel(Base):

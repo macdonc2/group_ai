@@ -4,6 +4,8 @@ There is no scheduler in this app, so the news route starts a refresh when someo
 feed and a source is due. Each source has its own clock (`news_feeds`): read again after the
 refresh interval, or after `RETRY_AFTER` when the last visit failed. One dead feed therefore
 costs one request every half hour and never holds up the others.
+
+Each source's new stories are handed to the checker (`checker.py`) as soon as they are stored.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
+from agent_system.adapters.outbound.news.checker import StoryChecker
 from agent_system.adapters.outbound.news.feeds import MAX_AGE_DAYS, FeedError, fetch_feed
 from agent_system.adapters.outbound.persistence.database import Database
 from agent_system.adapters.outbound.persistence.news_models import NewsFeedModel
@@ -36,11 +39,12 @@ def due_sources(states: dict[str, NewsFeedModel], now: datetime, hours: float) -
             if (state := states.get(source.id)) is None or state.checked_at <= now - wait[state.ok]]
 
 
-def start_refresh(db: Database, due: list[NewsSource]) -> asyncio.Task[None]:
-    """Refresh in the background. While one is running, later callers get that one."""
+def start_refresh(db: Database, due: list[NewsSource], checker: StoryChecker | None) -> asyncio.Task[None]:
+    """Refresh in the background: read the due sources, and have unlabelled stories checked if
+    there is a `checker`. While a refresh is running, later callers get that one."""
     global _running
     if _running is None or _running.done():
-        _running = asyncio.get_running_loop().create_task(_refresh(db, due))
+        _running = asyncio.get_running_loop().create_task(_refresh(db, due, checker))
     return _running
 
 
@@ -57,7 +61,7 @@ async def _read(source: NewsSource, now: datetime) -> list[Story] | FeedError:
         return FeedError(f"The feed could not be read ({type(exc).__name__}).")
 
 
-async def _refresh(db: Database, due: list[NewsSource]) -> None:
+async def _refresh(db: Database, due: list[NewsSource], checker: StoryChecker | None) -> None:
     """Read the due feeds together and store each one as soon as it has answered. Never raises."""
     now = datetime.utcnow()
     try:
@@ -67,10 +71,12 @@ async def _refresh(db: Database, due: list[NewsSource]) -> None:
     except Exception as exc:  # noqa: BLE001 - background work; tried again at the next refresh
         logger.warning("news: removing old stories failed: %s", type(exc).__name__)
     one_at_a_time = asyncio.Lock()          # so two sources with the same story see each other's copy
-    await asyncio.gather(*(_collect(db, source, now, one_at_a_time) for source in due))
+    left_over = [checker.check(db, one_at_a_time)] if checker else []
+    await asyncio.gather(*left_over, *(_collect(db, source, now, one_at_a_time, checker) for source in due))
 
 
-async def _collect(db: Database, source: NewsSource, now: datetime, storing: asyncio.Lock) -> None:
+async def _collect(db: Database, source: NewsSource, now: datetime, storing: asyncio.Lock,
+                   checker: StoryChecker | None) -> None:
     result = await _read(source, now)
     failure = str(result) if isinstance(result, FeedError) else None
     if failure:
@@ -86,3 +92,5 @@ async def _collect(db: Database, source: NewsSource, now: datetime, storing: asy
             await session.commit()
     except Exception as exc:  # noqa: BLE001 - background work; tried again at the next refresh
         logger.warning("news: storing %s failed: %s", source.id, type(exc).__name__)
+    if checker is not None:
+        await checker.check(db, storing)

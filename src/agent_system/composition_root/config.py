@@ -140,6 +140,7 @@ class Settings(BaseSettings):
 
     # News feed
     news_refresh_hours: float = Field(default=3, description="Feeds are read again when the news is opened and they are this old; 0 turns reading off")
+    news_label_model: str | None = Field(default=None, description="Model that labels news stories by topic and tone (defaults to fallback_model)")
 
     # Hard limits on any chat or group turn, whichever engine runs it (including post-reply memory work)
     chat_turn_timeout_s: float = Field(default=240, description="Wall-clock limit for one whole turn")

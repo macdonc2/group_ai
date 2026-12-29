@@ -2,7 +2,7 @@
 delete its entry (its stored stories stop being shown); to add one, add an entry.
 
 Chosen for the subjects, not the volume: no general news outlets, no social media and no
-sites whose front page follows politics. Nothing checks single stories yet.
+sites whose front page follows politics. Single stories are checked in `filter.py`.
 """
 
 from agent_system.domain.news.models import NewsSource, Topic
