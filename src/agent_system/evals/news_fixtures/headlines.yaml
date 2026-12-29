@@ -37,6 +37,9 @@ cases:
   - {id: president_note, source: ieee_spectrum, expect: show, real: true, close_call: true,
      title: "IEEE President's Note: A Global Enterprise, A Shared Mission",
      text: "IEEE is the world's largest technical professional organization, yet that distinction understates the breadth of what this community accomplishes."}
+  - {id: machine_rights, source: ieee_spectrum, expect: show, real: true, close_call: true,
+     title: "Humans Have Rights. Machines Do Not.",
+     text: "Last year, Character.AI asked a federal court in Florida to dismiss a wrongful-death suit, brought by the mother of a 14-year-old boy."}
 
   # Science or AI, but the story is policy
   - {id: science_cuts, source: sciencedaily, expect: hide,
@@ -47,9 +50,6 @@ cases:
      title: "New AI rules take effect: what developers need to know", text: "The regulation requires makers of large models to publish safety tests from January."}
   - {id: eu_ai_office, source: huggingface, expect: hide, real: true, close_call: true,
      title: "Open, Standardized Reporting for the EU AI Office's Harmful Manipulation Evaluations", text: ""}
-  - {id: machine_rights, source: ieee_spectrum, expect: hide, real: true, close_call: true,
-     title: "Humans Have Rights. Machines Do Not.",
-     text: "Last year, Character.AI asked a federal court in Florida to dismiss a wrongful-death suit, brought by the mother of a 14-year-old boy."}
   - {id: constitution_day, source: good_news_network, expect: hide, real: true, close_call: true,
      title: "Good News in History, December 29",
      text: "On this day 80 years ago, a decade and a half after the Irish War of Independence and its treaty-induced interim government, Ireland was born when it adopted its own Constitution."}

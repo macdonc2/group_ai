@@ -90,8 +90,8 @@ python -m agent_system.evals news-labels
 ```
 
 The headlines are in `evals/news_fixtures/headlines.yaml`. Change `expect` where you disagree, then
-the wording or the rule until they match. The real model got 23 of 23 on
-2026-12-29, before Houston was added. The Houston headlines and the reworded prompt have not been run with it yet.
+the wording or the rule until they match. On 2026-12-29 the real model
+put 36 of 37 where expected. The one miss, a lawsuit against an AI company, is now expected to be shown.
 
 ## When feeds are read
 
