@@ -52,6 +52,14 @@ from agent_system.adapters.outbound.persistence.models import (
     PlanStepModel,
     UserModel,
 )
+from agent_system.adapters.outbound.persistence.news_models import (
+    NewsFeedModel,
+    NewsImageModel,
+    NewsStoryModel,
+)
+from agent_system.adapters.outbound.persistence.news_repository import (
+    SQLAlchemyNewsRepository,
+)
 from agent_system.adapters.outbound.persistence.recipe_models import (
     IngredientImageModel,
     RecipeImageModel,
@@ -105,6 +113,9 @@ __all__ = [
     "EvalCaseResultModel",
     "JournalEntryModel",
     "JournalMessageModel",
+    "NewsStoryModel",
+    "NewsImageModel",
+    "NewsFeedModel",
     "RecipeModel",
     "RecipeImageModel",
     "IngredientImageModel",
@@ -129,6 +140,7 @@ __all__ = [
     "SQLAlchemyExtractedEventRepository",
     "SQLAlchemyResearchRepository",
     "SQLAlchemyJournalRepository",
+    "SQLAlchemyNewsRepository",
     "SQLAlchemyRecipeRepository",
     "SQLAlchemyChatImageStore",
 ]

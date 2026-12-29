@@ -9,6 +9,7 @@ from agent_system.adapters.inbound.api.routes.evals import router as evals_route
 from agent_system.adapters.inbound.api.routes.groups import router as groups_router
 from agent_system.adapters.inbound.api.routes.journal import router as journal_router
 from agent_system.adapters.inbound.api.routes.knowledge import router as knowledge_router
+from agent_system.adapters.inbound.api.routes.news import router as news_router
 from agent_system.adapters.inbound.api.routes.plans import router as plans_router
 from agent_system.adapters.inbound.api.routes.recipes import router as recipes_router
 from agent_system.adapters.inbound.api.routes.research import router as research_router
@@ -24,6 +25,7 @@ __all__ = [
     "groups_router",
     "journal_router",
     "knowledge_router",
+    "news_router",
     "plans_router",
     "recipes_router",
     "research_router",

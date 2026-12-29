@@ -138,6 +138,9 @@ class Settings(BaseSettings):
                     "address the page reader gives); set it to your own, or to an empty value to make no photo lookups",
     )
 
+    # News feed
+    news_refresh_hours: float = Field(default=3, description="Feeds are read again when the news is opened and they are this old; 0 turns reading off")
+
     # Hard limits on any chat or group turn, whichever engine runs it (including post-reply memory work)
     chat_turn_timeout_s: float = Field(default=240, description="Wall-clock limit for one whole turn")
     chat_turn_max_llm_calls: int = Field(default=30, description="Model calls allowed in one turn (FSM: checked between nodes)")
