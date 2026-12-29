@@ -7,6 +7,7 @@ real and no network call happens.
 """
 
 import asyncio
+import sqlite3
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -72,7 +73,8 @@ def world(tmp_path, monkeypatch):
     with TestClient(create_app(settings)) as client:
         boot = client.post(f"{API}/auth/bootstrap", json={"email": "alice@example.com", "password": "correct-horse-battery"})
         client.headers["Authorization"] = f"Bearer {boot.json()['access_token']}"
-        yield SimpleNamespace(client=client, web=web, now=now, copied=copied, settings=settings, asked_model=asked_model)
+        yield SimpleNamespace(client=client, web=web, now=now, copied=copied, settings=settings, asked_model=asked_model,
+                              db=tmp_path / "news.db")
 
 
 def _news(world, **params) -> dict:
@@ -119,6 +121,52 @@ def test_without_a_model_key_nothing_is_shown_and_the_page_says_why(world):
     world.settings.openai_api_key = "sk-test"               # added later: checked at the next visit, no feed is due
     page = _news(world)
     assert (len(page["stories"]), page["unchecked"], page["check_problem"]) == (3, 0, None)
+
+
+def _another_reader(world) -> dict:
+    """Authorization headers of a second, ordinary user."""
+    login = {"email": "bob@example.com", "password": "another-horse-battery"}
+    user = world.client.post(f"{API}/auth/register", json=login).json()
+    world.client.post(f"{API}/auth/users/{user['id']}/verify")
+    token = world.client.post(f"{API}/auth/login", json=login).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_saving_and_hiding_are_for_one_person_and_can_be_undone(world):
+    comic, prime, joke = _news(world)["stories"]
+    bob = _another_reader(world)
+    for path in (f"{comic['id']}/saved", f"{prime['id']}/saved", f"{prime['id']}/saved", f"{prime['id']}/hidden"):
+        assert world.client.put(f"{API}/news/{path}").status_code == 204
+
+    assert _news(world)["stories"] == [comic, joke]
+    saved = world.client.get(f"{API}/news/saved").json()
+    assert saved == [prime, comic]               # latest first; hiding does not unsave
+    assert world.client.get(f"{API}/news/saved", headers=bob).json() == []
+    assert world.client.get(f"{API}/news", headers=bob).json()["stories"] == [comic, prime, joke]
+
+    world.client.delete(f"{API}/news/{comic['id']}/saved", headers=bob)          # not Bob's to undo
+    world.client.delete(f"{API}/news/{prime['id']}/hidden")
+    world.client.delete(f"{API}/news/{prime['id']}/saved")
+    assert _news(world)["stories"] == [comic, prime, joke]
+    assert world.client.get(f"{API}/news/saved").json() == [comic]
+
+
+def test_a_story_the_filter_holds_back_cannot_be_saved_into_view(world):
+    _quanta(world, "The senate votes on telescopes")
+    _news(world)
+    with sqlite3.connect(world.db) as db:
+        (held,) = db.execute("select id from news_stories where title like '%senate%'").fetchone()
+    for path in (f"{held}/saved", "no-such-story/saved"):
+        assert world.client.put(f"{API}/news/{path}").status_code == 404
+    assert world.client.get(f"{API}/news/saved").json() == []
+
+
+def test_a_saved_story_outlives_its_source(world, monkeypatch):
+    prime = _news(world)["stories"][1]
+    world.client.put(f"{API}/news/{prime['id']}/saved")
+    monkeypatch.delitem(SOURCE_BY_ID, "quanta")
+    (kept,) = world.client.get(f"{API}/news/saved").json()
+    assert (kept["title"], kept["source"]) == ("A new kind of prime", "quanta.example")
 
 
 def test_topics_and_paging(world):
@@ -184,6 +232,8 @@ def test_one_hanging_site_does_not_hold_up_the_others(world, monkeypatch):
 
 def test_signing_in_is_required(world):
     del world.client.headers["Authorization"]
-    for path in ("/news", "/news/sources", "/news/x/image"):
+    for path in ("/news", "/news/sources", "/news/saved", "/news/x/image"):
         assert world.client.get(API + path).status_code == 401
+    assert world.client.put(f"{API}/news/x/saved").status_code == 401
+    assert world.client.delete(f"{API}/news/x/hidden").status_code == 401
     assert world.web.asked == []

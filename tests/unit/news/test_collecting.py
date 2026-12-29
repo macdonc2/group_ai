@@ -6,10 +6,10 @@ import pytest
 from sqlalchemy import select
 
 from agent_system.adapters.outbound.news.collector import due_sources
-from agent_system.adapters.outbound.persistence.news_models import NewsLabelModel
+from agent_system.adapters.outbound.persistence.news_models import NewsLabelModel, NewsMarkModel
 from agent_system.adapters.outbound.persistence.news_repository import SQLAlchemyNewsRepository
 from agent_system.domain.news.dedupe import title_key, url_key
-from agent_system.domain.news.models import Story, StoryLabel, Topic
+from agent_system.domain.news.models import Mark, Story, StoryLabel, Topic
 from agent_system.domain.news.sources import SOURCES
 from tests.unit.news.samples import NOW, days
 
@@ -66,6 +66,25 @@ async def test_old_and_dropped_stories_go_with_their_pictures(async_session):
     assert [await repo.get_image(story_id) for story_id in gone] == [None, None]
     assert await repo.get_image(new_id) is not None
     assert (await async_session.execute(select(NewsLabelModel.story_id))).scalars().all() == [new_id]
+
+
+async def test_a_saved_story_is_kept_until_nobody_has_it_saved(async_session):
+    repo = SQLAlchemyNewsRepository(async_session)
+    await repo.add_new([_story("nasa", "Saved", "https://a.example/1", 40), _story("nasa", "Hidden", "https://a.example/2", 40),
+                        _story("dropped", "Dropped", "https://a.example/3", 2)], NOW)
+    await _label_all(repo, [*IDS, "dropped"])
+    ids = {row.title: row.id for row, _ in await repo.latest([*IDS, "dropped"], limit=10)}
+    for title, mark in {"Saved": Mark.SAVED, "Hidden": Mark.HIDDEN, "Dropped": Mark.SAVED}.items():
+        await repo.put_mark("alice", ids[title], mark, NOW)
+    await repo.put_mark("bob", ids["Saved"], Mark.HIDDEN, NOW)
+    await repo.prune(NOW - days(30), IDS)
+    assert {row.title for row, _ in await repo.saved("alice")} == {"Saved", "Dropped"}
+    marks = select(NewsMarkModel.story_id).where(NewsMarkModel.mark == Mark.HIDDEN)
+    assert (await async_session.execute(marks)).scalars().all() == [ids["Saved"]]      # the expired story's went with it
+    await repo.drop_mark("alice", ids["Saved"], Mark.SAVED)
+    await repo.prune(NOW - days(30), IDS)
+    assert [row.title for row, _ in await repo.saved("alice")] == ["Dropped"]
+    assert await repo.get(ids["Saved"]) is None
 
 
 async def test_only_labelled_stories_that_pass_are_shown_under_their_own_topic(async_session):

@@ -56,6 +56,7 @@ from agent_system.adapters.outbound.persistence.news_models import (
     NewsFeedModel,
     NewsImageModel,
     NewsLabelModel,
+    NewsMarkModel,
     NewsStoryModel,
 )
 from agent_system.adapters.outbound.persistence.news_repository import (
@@ -117,6 +118,7 @@ __all__ = [
     "NewsStoryModel",
     "NewsImageModel",
     "NewsLabelModel",
+    "NewsMarkModel",
     "NewsFeedModel",
     "RecipeModel",
     "RecipeImageModel",

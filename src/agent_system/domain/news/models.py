@@ -33,6 +33,13 @@ class Tone(StrEnum):
     RAGE_BAIT = "rage_bait"      # written to make the reader angry, scared or contemptuous
 
 
+class Mark(StrEnum):
+    """What a person did with a story."""
+
+    SAVED = "saved"              # kept until they let go of it, however old it gets
+    HIDDEN = "hidden"            # left out of their feed
+
+
 class NewsSource(BaseModel):
     model_config = ConfigDict(frozen=True)
 

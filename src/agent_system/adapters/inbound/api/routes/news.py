@@ -1,6 +1,7 @@
 """News API: stories from a fixed list of feeds, newest first, without politics and rage bait.
 
-Every route needs a signed-in user; the stories themselves are the same for everyone. No
+Every route needs a signed-in user; the stories themselves are the same for everyone, and what
+a person saved or hid is theirs alone. No
 request can name an address to fetch: the feeds are listed in `domain/news/sources.py`, and a
 picture is asked for by its story's id.
 
@@ -11,6 +12,7 @@ Authorization header, so the frontend's image policy (`img-src 'self' data: blob
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel
@@ -34,7 +36,7 @@ from agent_system.adapters.outbound.persistence.news_models import (
 from agent_system.adapters.outbound.persistence.news_repository import SQLAlchemyNewsRepository
 from agent_system.adapters.outbound.web.page_images import FetchedImage
 from agent_system.composition_root.config import Settings
-from agent_system.domain.news.models import Topic
+from agent_system.domain.news.models import Mark, Topic
 from agent_system.domain.news.sources import SOURCE_BY_ID, SOURCES
 from agent_system.domain.value_objects import UserId
 
@@ -43,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 _FIRST_WAIT_S = 5.0                        # how long the very first visitor waits for stories
 NO_KEY = "Stories are checked by a model before they are shown, and there is no OpenAI API key. " \
-         "Add one under Settings → API key."
+         "Add one in the account menu, under API Key Settings."
 _IMAGE_RETRY = timedelta(hours=6)          # before a picture that could not be copied is tried again
 _image_slots = asyncio.Semaphore(4)
 
@@ -83,9 +85,10 @@ def _utc(when: datetime) -> datetime:
 
 
 def _read(row: NewsStoryModel, topic: Topic) -> StoryRead:
-    source = SOURCE_BY_ID[row.source_id]
-    return StoryRead(id=row.id, title=row.title, summary=row.summary, url=row.url, source_id=source.id,
-                     source=source.name, topic=topic, published_at=_utc(row.published_at),
+    source = SOURCE_BY_ID.get(row.source_id)              # None: a saved story whose source was dropped
+    name = source.name if source else urlsplit(row.url).hostname or row.source_id
+    return StoryRead(id=row.id, title=row.title, summary=row.summary, url=row.url, source_id=row.source_id,
+                     source=name, topic=topic, published_at=_utc(row.published_at),
                      has_image=row.image_url is not None)
 
 
@@ -106,7 +109,8 @@ async def list_news(
     async def stored() -> tuple[list[tuple[NewsStoryModel, Topic]], list[tuple[NewsStoryModel, NewsLabelModel | None]]]:
         async with db.session() as session:
             repo = SQLAlchemyNewsRepository(session)
-            return await repo.latest(sources, topic=topic, limit=limit, offset=offset), await repo.unlabelled(sources)
+            shown = await repo.latest(sources, topic=topic, limit=limit, offset=offset, user_id=current_user_id)
+            return shown, await repo.unlabelled(sources)
 
     async with db.session() as session:
         states = await SQLAlchemyNewsRepository(session).feed_states()
@@ -146,6 +150,35 @@ async def list_sources(current_user_id: CurrentUserId, session: SessionDep) -> l
                    note=state.note if state else None)
         for source in SOURCES for state in [states.get(source.id)]
     ]
+
+
+@router.get("/saved")
+async def list_saved(current_user_id: CurrentUserId, session: SessionDep) -> list[StoryRead]:
+    """What the caller saved, latest first, however old the stories are."""
+    return [_read(row, topic) for row, topic in await SQLAlchemyNewsRepository(session).saved(current_user_id)]
+
+
+@router.put("/{story_id}/{mark}", status_code=status.HTTP_204_NO_CONTENT)
+async def mark_story(story_id: str, mark: Mark, current_user_id: CurrentUserId, session: SessionDep) -> None:
+    """Save or hide a story, for the caller only. A story the filter holds back is not found here
+    either, so saving cannot be used to see it."""
+    repo = SQLAlchemyNewsRepository(session)
+    found = await repo.is_shown(story_id, list(SOURCE_BY_ID))
+    if found:
+        try:
+            await repo.put_mark(current_user_id, story_id, mark, datetime.utcnow())
+            await session.commit()
+        except IntegrityError:                           # marked by a second click, or the story just expired
+            await session.rollback()
+            found = await repo.get(story_id) is not None
+    if not found:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This story is no longer in the feed.")
+
+
+@router.delete("/{story_id}/{mark}", status_code=status.HTTP_204_NO_CONTENT)
+async def unmark_story(story_id: str, mark: Mark, current_user_id: CurrentUserId, session: SessionDep) -> None:
+    await SQLAlchemyNewsRepository(session).drop_mark(current_user_id, story_id, mark)
+    await session.commit()
 
 
 async def copy_image(url: str) -> FetchedImage | None:

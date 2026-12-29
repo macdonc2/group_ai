@@ -83,7 +83,7 @@ interface RecipeState {
   dismiss: () => void;
 }
 
-function errorText(error: unknown, fallback: string): string {
+export function errorText(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : '';
   try {
     const detail = JSON.parse(raw).detail;
