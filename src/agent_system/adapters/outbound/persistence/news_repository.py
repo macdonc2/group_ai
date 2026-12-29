@@ -1,20 +1,21 @@
-"""SQLAlchemy repository for the News feature. Stories are shared, so no method takes a user."""
+"""SQLAlchemy repository for the News feature. Stories are shared; only marks belong to a user."""
 
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import Select, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_system.adapters.outbound.persistence.news_models import (
     NewsFeedModel,
     NewsImageModel,
     NewsLabelModel,
+    NewsMarkModel,
     NewsStoryModel,
 )
 from agent_system.domain.news.dedupe import title_key, url_key
 from agent_system.domain.news.filter import SHOWN_POLITICS, SHOWN_TONES
-from agent_system.domain.news.models import Story, StoryLabel, Topic
+from agent_system.domain.news.models import Mark, Story, StoryLabel, Topic
 
 SAME_TITLE_DAYS = 14      # a matching headline from another source counts as the same story within this long
 
@@ -54,31 +55,73 @@ class SQLAlchemyNewsRepository:
         return added
 
     async def latest(self, source_ids: list[str], *, limit: int, offset: int = 0,
-                     topic: Topic | None = None) -> list[tuple[NewsStoryModel, Topic]]:
-        """The stories to show, newest first, with the topic each was labelled with. This is where
-        `domain/news/filter.py` is applied: a story with no label, or a dropped one, is not returned."""
+                     topic: Topic | None = None, user_id: str | None = None) -> list[tuple[NewsStoryModel, Topic]]:
+        """The stories to show, newest first, with the topic each was labelled with, leaving out
+        those `user_id` hid."""
         stmt = (
+            self._passed(source_ids, topic)
+            .order_by(NewsStoryModel.published_at.desc(), NewsStoryModel.id)
+            .limit(limit).offset(offset)
+        )
+        if user_id is not None:
+            stmt = stmt.where(NewsStoryModel.id.not_in(select(NewsMarkModel.story_id).where(
+                NewsMarkModel.user_id == user_id, NewsMarkModel.mark == Mark.HIDDEN)))
+        return [(row, Topic(label)) for row, label in await self._session.execute(stmt)]
+
+    @staticmethod
+    def _passed(source_ids: list[str], topic: Topic | None = None) -> Select[tuple[NewsStoryModel, str | None]]:
+        """Stories with their topic. This is where `domain/news/filter.py` is applied: a story with
+        no label, or a dropped one, is not returned."""
+        return (
             select(NewsStoryModel, NewsLabelModel.topic)
             .join(NewsLabelModel, NewsLabelModel.story_id == NewsStoryModel.id)
             .where(NewsStoryModel.source_id.in_(source_ids),
                    NewsLabelModel.topic.in_([topic] if topic else list(Topic)),
                    NewsLabelModel.politics.in_(SHOWN_POLITICS), NewsLabelModel.tone.in_(SHOWN_TONES))
-            .order_by(NewsStoryModel.published_at.desc(), NewsStoryModel.id)
-            .limit(limit).offset(offset)
         )
-        return [(row, Topic(label)) for row, label in await self._session.execute(stmt)]
+
+    async def is_shown(self, story_id: str, source_ids: list[str]) -> bool:
+        stmt = self._passed(source_ids).where(NewsStoryModel.id == story_id)
+        return (await self._session.execute(stmt)).first() is not None
 
     async def get(self, story_id: str) -> NewsStoryModel | None:
         return await self._session.get(NewsStoryModel, story_id)
 
     async def prune(self, cutoff: datetime, source_ids: list[str]) -> None:
         """Remove stories from before `cutoff` and those of sources no longer listed, with their
-        pictures and labels. A dropped source's copy would otherwise keep another source's copy out."""
+        pictures, labels and marks. A dropped source's copy would otherwise keep another source's
+        copy out. A story somebody saved stays until nobody has it saved."""
+        saved = select(NewsMarkModel.story_id).where(NewsMarkModel.mark == Mark.SAVED)
         gone = or_(NewsStoryModel.published_at < cutoff, NewsStoryModel.source_id.not_in(source_ids))
-        for table in (NewsImageModel, NewsLabelModel):
+        gone = NewsStoryModel.id.not_in(saved) & gone
+        for table in (NewsImageModel, NewsLabelModel, NewsMarkModel):
             await self._session.execute(
                 delete(table).where(table.story_id.in_(select(NewsStoryModel.id).where(gone))))
         await self._session.execute(delete(NewsStoryModel).where(gone))
+
+    # ---- marks ------------------------------------------------------------
+
+    async def saved(self, user_id: str) -> list[tuple[NewsStoryModel, Topic]]:
+        """What the person saved, latest first. Neither the filter nor the source list is asked
+        again: a later change to either does not take a saved story away."""
+        stmt = (
+            select(NewsStoryModel, NewsLabelModel.topic)
+            .join(NewsMarkModel, NewsMarkModel.story_id == NewsStoryModel.id)
+            .join(NewsLabelModel, NewsLabelModel.story_id == NewsStoryModel.id)
+            .where(NewsMarkModel.user_id == user_id, NewsMarkModel.mark == Mark.SAVED, NewsLabelModel.topic.is_not(None))
+            .order_by(NewsMarkModel.marked_at.desc(), NewsStoryModel.id)
+        )
+        return [(row, Topic(label)) for row, label in await self._session.execute(stmt)]
+
+    async def put_mark(self, user_id: str, story_id: str, mark: Mark, when: datetime) -> None:
+        """Marking twice changes nothing, so the saved list keeps its order."""
+        if await self._session.get(NewsMarkModel, (user_id, story_id, mark)) is None:
+            self._session.add(NewsMarkModel(user_id=user_id, story_id=story_id, mark=mark, marked_at=when))
+            await self._session.flush()
+
+    async def drop_mark(self, user_id: str, story_id: str, mark: Mark) -> None:
+        await self._session.execute(delete(NewsMarkModel).where(
+            NewsMarkModel.user_id == user_id, NewsMarkModel.story_id == story_id, NewsMarkModel.mark == mark))
 
     # ---- labels -----------------------------------------------------------
 

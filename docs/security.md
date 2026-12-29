@@ -49,7 +49,7 @@ Authentication answers *who is calling*. Authorization answers *may they touch t
 | Calendar sync accepted any event ID | Caller must be a member of the event's group |
 | (new) Journal entries, suggestions and the per-day conversation | Built owner-scoped from the start: every repository query filters on the caller's user id; another user's entry is 404 |
 | (new) Recipes: imported cookbooks, kept recipes and dish pictures | Owner-scoped the same way; a cookbook is visible only to the account that imported it. Pictures are served by the API with the `Authorization` header and shown as `blob:` addresses, so the image policy stays `img-src 'self'` and no token is in an image URL. Details: [recipes.md](recipes.md) |
-| (new) News: stories from a fixed list of feeds | Needs a signed-in user; the stories are public and shared. No request can name an address to fetch, feeds and pictures are fetched from public addresses only, and pictures are served as our own re-encoded copies. A model without tools labels each story from fixed lists; code decides what is shown, and an unlabelled story is hidden. Details: [news.md](news.md) |
+| (new) News: stories from a fixed list of feeds | Needs a signed-in user; the stories are public and shared. No request can name an address to fetch, feeds and pictures are fetched from public addresses only, and pictures are served as our own re-encoded copies. A model without tools labels each story from fixed lists; code decides what is shown, and an unlabelled story is hidden. What a person saved or hid is theirs alone, and a story the filter holds back cannot be saved into view. Details: [news.md](news.md) |
 
 Decisions:
 

@@ -1,11 +1,12 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { MessageSquare, Users, LogOut, Shield, Settings, Key, ChevronDown, Share2, KeyRound, Globe, Menu, X, UserCircle, Activity, Calendar, FlaskConical, Gauge, NotebookPen, ChefHat } from 'lucide-react';
+import { MessageSquare, Users, LogOut, Shield, Settings, Key, ChevronDown, Share2, KeyRound, Globe, Menu, X, UserCircle, Activity, Calendar, FlaskConical, Gauge, NotebookPen, ChefHat, Newspaper } from 'lucide-react';
 import { ConversationList } from '../sidebar';
 import { ChatContainer } from '../chat';
 import { TracePanel } from '../trace';
 import { ResearchList, ResearchView } from '../research';
 import { EvalSidebar, EvalsView } from '../evals';
 import { JournalCalendar, JournalView } from '../journal';
+import { NewsView, SavedStories } from '../news';
 import { RecipesView, SavedList } from '../recipes';
 import { useResearch } from '../../hooks/useResearch';
 import { ThemeToggle } from './ThemeToggle';
@@ -22,7 +23,7 @@ import { useGroupStore } from '../../stores/groupStore';
 import { useAuthStore } from '../../stores/authStore';
 import { api } from '../../lib/api';
 
-type ViewMode = 'chats' | 'groups' | 'research' | 'journal' | 'recipes' | 'evals';
+type ViewMode = 'chats' | 'groups' | 'research' | 'journal' | 'news' | 'recipes' | 'evals';
 
 export function AppLayout() {
   const { sendMessage, loadConversation, startNewConversation } = useChat();
@@ -34,7 +35,7 @@ export function AppLayout() {
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     try {
       const saved = localStorage.getItem('view-mode');
-      return saved === 'groups' || saved === 'research' || saved === 'journal' || saved === 'recipes' || saved === 'evals' ? saved : 'chats';
+      return saved === 'groups' || saved === 'research' || saved === 'journal' || saved === 'news' || saved === 'recipes' || saved === 'evals' ? saved : 'chats';
     } catch {
       return 'chats';
     }
@@ -232,8 +233,8 @@ export function AppLayout() {
           </button>
         </div>
         
-        {/* View mode tabs */}
-        <div className="flex shrink-0">
+        {/* View mode tabs, as wide as their words: seven equal ones cut "Research" short */}
+        <div className="flex shrink-0 [&>button]:flex-auto">
           <button
             onClick={() => setViewMode('chats')}
             className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition-colors ${
@@ -279,6 +280,17 @@ export function AppLayout() {
             Journal
           </button>
           <button
+            onClick={() => setViewMode('news')}
+            className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition-colors ${
+              viewMode === 'news'
+                ? 'text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 dark:border-blue-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-b-2 border-transparent'
+            }`}
+          >
+            <Newspaper size={18} />
+            News
+          </button>
+          <button
             onClick={() => setViewMode('recipes')}
             className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition-colors ${
               viewMode === 'recipes'
@@ -316,6 +328,8 @@ export function AppLayout() {
             <EvalSidebar onSelect={() => setShowMobileSidebar(false)} />
           ) : viewMode === 'journal' ? (
             <JournalCalendar onSelect={() => setShowMobileSidebar(false)} />
+          ) : viewMode === 'news' ? (
+            <SavedStories />
           ) : viewMode === 'recipes' ? (
             <SavedList onSelect={() => setShowMobileSidebar(false)} />
           ) : viewMode === 'research' ? (
@@ -349,7 +363,7 @@ export function AppLayout() {
               <Menu size={20} />
             </button>
             <h1 className="font-semibold text-sm sm:text-base truncate">
-              {viewMode === 'chats' ? 'Agent Chat' : viewMode === 'research' ? 'Deep Research' : viewMode === 'journal' ? 'Journal' : viewMode === 'recipes' ? 'Recipes' : viewMode === 'evals' ? 'Evals' : (selectedGroup?.name || 'Groups')}
+              {viewMode === 'chats' ? 'Agent Chat' : viewMode === 'research' ? 'Deep Research' : viewMode === 'journal' ? 'Journal' : viewMode === 'news' ? 'News' : viewMode === 'recipes' ? 'Recipes' : viewMode === 'evals' ? 'Evals' : (selectedGroup?.name || 'Groups')}
             </h1>
             {wrestler && (
               <span className="hidden xl:inline text-xs wt-tagline truncate max-w-72">{wrestler.tagline}</span>
@@ -498,6 +512,8 @@ export function AppLayout() {
           <EvalsView />
         ) : viewMode === 'journal' ? (
           <JournalView />
+        ) : viewMode === 'news' ? (
+          <NewsView />
         ) : viewMode === 'recipes' ? (
           <RecipesView />
         ) : viewMode === 'research' ? (

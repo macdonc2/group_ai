@@ -38,6 +38,7 @@ import type {
   HumanLabels,
 } from '../types';
 import type { JournalDays, JournalEntry, JournalMessage, JournalStreamEvent } from '../types/journal';
+import type { NewsMark, NewsPage, NewsSource, NewsStory, NewsTopic } from '../types/news';
 import type {
   ImportResult,
   IngredientGroup,
@@ -484,6 +485,20 @@ export const api = {
       }
     }
   },
+
+  // News
+  news: (topic: NewsTopic | null, limit: number, offset = 0): Promise<NewsPage> => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (topic) params.set('topic', topic);
+    return fetchApi<NewsPage>(`/news?${params}`);
+  },
+
+  newsSources: (): Promise<NewsSource[]> => fetchApi<NewsSource[]>('/news/sources'),
+
+  savedNews: (): Promise<NewsStory[]> => fetchApi<NewsStory[]>('/news/saved'),
+
+  markNews: (id: string, mark: NewsMark, on: boolean): Promise<void> =>
+    fetchApi<void>(`/news/${id}/${mark}`, { method: on ? 'PUT' : 'DELETE' }),
 
   // Recipes
   recipesStatus: async (): Promise<RecipesStatus> => fetchApi<RecipesStatus>('/recipes/status'),

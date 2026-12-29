@@ -1,10 +1,23 @@
 # News
 
-The backend for a personal news feed: it reads a fixed list of RSS and Atom feeds, drops
+A personal news feed: the backend reads a fixed list of RSS and Atom feeds, drops
 duplicates, has a model label each story, and serves the ones that are not politics or rage bait,
-newest first.
+newest first. The News tab shows them.
 
-Not built yet: the News tab.
+## The tab
+
+`frontend/src/components/news/`, with its state in `stores/newsStore.ts`. Stories are grouped by the
+day they came out, for one topic or all. A headline opens the original in a new browser tab. **Save**
+puts a story in the sidebar, where it stays; **Hide** takes it out of the feed. Hiding a story
+and letting go of a saved one offer an undo. It brings back every story hidden since the notice
+appeared; a hidden story has no other way back.
+
+- While the server is still collecting or checking, the tab asks again every 3 seconds, and says so
+  when three answers in a row fail. Stories that
+  arrive while someone is reading wait behind a "Show new stories" button, so the page does not jump.
+- The line above the stories says how many sources failed and opens into the list with each reason.
+- An empty feed says which kind of empty it is: still collecting, waiting for a check and why (no key,
+  no credits), every source failing, reading turned off, or really nothing to show.
 
 ## Sources
 
@@ -23,13 +36,16 @@ because both answer automated readers with a browser check, which this app does 
 
 ## Routes
 
-All need a signed-in user. Stories are public, so everyone sees the same ones.
+All need a signed-in user. Stories are public, so everyone gets the same ones, less those they hid.
 
 | Route | Returns |
 |---|---|
 | `GET /api/v1/news?topic=&limit=&offset=` | `stories`, newest first, and `refreshing`: true means newer ones are being collected or checked, so ask again in a few seconds. `unchecked` counts stories held back without a label, `check_problem` says why |
 | `GET /api/v1/news/sources` | The sources, when each was last read, and why the last visit failed if it did |
 | `GET /api/v1/news/{id}/image` | The story's picture, or 404 |
+| `GET /api/v1/news/saved` | What the caller saved, latest first, however old |
+| `PUT`, `DELETE /api/v1/news/{id}/saved` | Save a story or let go of it. 404 for a story the filter holds back |
+| `PUT`, `DELETE /api/v1/news/{id}/hidden` | Hide a story from the caller's feed or bring it back |
 
 ## The filter
 
@@ -80,7 +96,8 @@ so a slow site holds up nobody else.
 Fetching uses the same rules as the page reader: public addresses only, robots.txt honoured, an
 honest User-Agent. From each feed the newest 30 entries of the last 30 days are taken. Stories
 older than 30 days are deleted at the next refresh, with their pictures and labels, and so are the stories of
-a source taken off the list.
+a source taken off the list. A story somebody saved is kept until nobody has it saved, also when its
+source or the filter's rule changes.
 
 ## Duplicates
 
@@ -98,8 +115,8 @@ stays on the server.
 
 ## Data
 
-Four tables, created at startup (`persistence/news_models.py`): `news_stories`, `news_labels`,
-`news_images` and `news_feeds` (each source's last visit).
+Five tables, created at startup (`persistence/news_models.py`): `news_stories`, `news_labels`,
+`news_images`, `news_feeds` (each source's last visit) and `news_marks` (who saved or hid what).
 
 ## Tests
 

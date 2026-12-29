@@ -1,10 +1,11 @@
-"""SQLAlchemy models for the News feature: stories, their labels and pictures, and each feed's last visit.
+"""SQLAlchemy models for the News feature: stories, their labels and pictures, each feed's last visit,
+and what each person saved or hid.
 
 Imported from `persistence/__init__.py` so `Base.metadata.create_all` at startup creates the
 tables; there is no migration tool in this project, so these are new tables.
 
-Nothing here belongs to a user: the sources are a fixed list and the stories are public, so
-every signed-in user reads the same rows.
+Only `news_marks` belongs to a user. The sources are a fixed list and the stories are public, so
+every signed-in user reads the same rows of the other tables.
 """
 
 from datetime import datetime
@@ -68,3 +69,15 @@ class NewsFeedModel(Base):
     checked_at: Mapped[datetime] = mapped_column(DateTime)
     ok: Mapped[bool] = mapped_column(Boolean)
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)   # why it failed
+
+
+class NewsMarkModel(Base):
+    """A story one person saved or hid. A row per mark, so saving and hiding never overwrite each other."""
+
+    __tablename__ = "news_marks"
+
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    story_id: Mapped[str] = mapped_column(String(36), ForeignKey("news_stories.id", ondelete="CASCADE"),
+                                          primary_key=True, index=True)
+    mark: Mapped[str] = mapped_column(String(10), primary_key=True)          # domain/news/models.py: Mark
+    marked_at: Mapped[datetime] = mapped_column(DateTime)
