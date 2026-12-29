@@ -1,19 +1,20 @@
 # News
 
 The backend for a personal news feed: it reads a fixed list of RSS and Atom feeds, drops
-duplicates, stores the stories and serves them, newest first. No model is involved.
+duplicates, has a model label each story, and serves the ones that are not politics or rage bait,
+newest first.
 
-Not built yet: checking single stories (politics, rage bait) and the News tab.
+Not built yet: the News tab.
 
 ## Sources
 
 The list is `SOURCES` in `domain/news/sources.py`, and that file is the only place to change it.
 Delete an entry and its stories stop being shown; add one and it is read the next time
-someone opens the feed. Each source has one topic: `science`, `technology`, `ai`, `good_news`
+someone opens the feed. Each source has a usual topic: `science`, `technology`, `ai`, `good_news`
 or `funny`.
 
-The list is what keeps politics out for now: no general news outlets and no social media. A
-listed site can still publish a story you would not want.
+The list is the first thing that keeps politics out: no general news outlets and no social media.
+The filter below catches the stories a listed site publishes all the same.
 
 Read live on 2026-12-29: 12 of the 13. The Daily WTF's feed redirects to feeds.feedburner.com,
 which the test machine could not reach. That machine needs a proxy, so the run used a plain HTTP
@@ -26,21 +27,59 @@ All need a signed-in user. Stories are public, so everyone sees the same ones.
 
 | Route | Returns |
 |---|---|
-| `GET /api/v1/news?topic=&limit=&offset=` | `stories`, newest first, and `refreshing`: true means newer ones are being collected, so ask again in a few seconds |
+| `GET /api/v1/news?topic=&limit=&offset=` | `stories`, newest first, and `refreshing`: true means newer ones are being collected or checked, so ask again in a few seconds. `unchecked` counts stories held back without a label, `check_problem` says why |
 | `GET /api/v1/news/sources` | The sources, when each was last read, and why the last visit failed if it did |
 | `GET /api/v1/news/{id}/image` | The story's picture, or 404 |
+
+## The filter
+
+A model labels, code decides. The model (`llm/news_agent.py`, wording in `prompts/news.py`) gets the
+site, headline and first 500 characters of up to 20 stories and returns for each, from fixed lists:
+
+| Label | Values | Not shown |
+|---|---|---|
+| topic | the five topics above; this is the topic the story is served under | |
+| politics | `none`, `passing` (a government or law is only background), `central` (the story is about politics, policy, regulation or public money) | `central` |
+| tone | `uplifting`, `funny`, `neutral`, `serious` (bad news told plainly), `rage_bait` | `rage_bait` |
+
+`domain/news/filter.py` holds the rule. Labels are stored and the rule is applied on every read, so
+changing it takes effect at once, for stored stories too. Changing the prompt affects new stories
+only. When the model is torn between `passing` and `central` it is told to choose `central`, so
+science funding and AI regulation are hidden, also when the news is good.
+
+**A story is hidden until it has a label.** The answer is checked in code: values outside the lists,
+a missing story or one labelled twice are sent back, twice at most. A story that still has no usable
+label stays hidden and is tried again after 30 minutes, on the next visit. If a batch fails because of
+one story, it is halved until that story is alone. If the model cannot be used at all (no credits,
+a rejected key, answers that never fit), checking stops until the next try and `check_problem` says so. Without an API key
+no new story is shown. One person's failing key does not hold up a visitor whose key works.
+
+Each story is labelled once, for everyone, on the key of the person whose visit started it, with
+`NEWS_LABEL_MODEL` (default: `FALLBACK_MODEL`, the cheaper one). The tokens and cost are in
+`turn_traces` with `source = news`. The model has no tools and story text is marked as data, so the
+most a story can do is argue for its own label.
+
+**See the line and move it.** This labels test headlines with the real model and prints each label
+with its reason:
+
+```
+python -m agent_system.evals news-labels
+```
+
+The headlines are in `evals/news_fixtures/headlines.yaml`. Change `expect` where you disagree, then
+the wording or the rule until they match. Not yet run with a real model as of 2026-12-29.
 
 ## When feeds are read
 
 The app has no scheduler. Opening the feed starts a background refresh of the sources last read
 more than `NEWS_REFRESH_HOURS` ago (default 3; `0` turns reading off), or 30 minutes ago if that
 visit failed. Stored stories are returned without waiting. Only a request that would come back
-empty waits, for at most 5 seconds. Each feed's stories are stored as soon as it answers, so a slow
-site holds up nobody else.
+empty waits, for at most 5 seconds. Each feed's stories are stored and sent to be labelled as soon as it answers,
+so a slow site holds up nobody else.
 
 Fetching uses the same rules as the page reader: public addresses only, robots.txt honoured, an
 honest User-Agent. From each feed the newest 30 entries of the last 30 days are taken. Stories
-older than 30 days are deleted at the next refresh, with their pictures, and so are the stories of
+older than 30 days are deleted at the next refresh, with their pictures and labels, and so are the stories of
 a source taken off the list.
 
 ## Duplicates
@@ -59,10 +98,12 @@ stays on the server.
 
 ## Data
 
-Three new tables, created at startup (`persistence/news_models.py`): `news_stories`,
+Four tables, created at startup (`persistence/news_models.py`): `news_stories`, `news_labels`,
 `news_images` and `news_feeds` (each source's last visit).
 
 ## Tests
 
-`tests/unit/news/` covers the feed formats, unsafe input, duplicates and timing.
-`tests/e2e/api/test_news_api.py` runs the routes with the web replaced at the HTTP client.
+`tests/unit/news/` covers the feed formats, unsafe input, duplicates, timing, and the labeller
+with a scripted model.
+`tests/e2e/api/test_news_api.py` runs the routes with the web replaced at the HTTP client
+and the model by a function.

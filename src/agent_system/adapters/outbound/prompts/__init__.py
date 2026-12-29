@@ -1,7 +1,7 @@
 """Every prompt in the app, in one place.
 
-One module per feature (`loop`, `fsm`, `memory`, `journal`, `recipes`, `graph`, `groups`,
-`chat`, `research`) holds that feature's prompt text as plain constants. Agents import their
+One module per feature (`loop`, `fsm`, `memory`, `journal`, `recipes`, `news`, `graph`,
+`groups`, `chat`, `research`) holds that feature's prompt text as plain constants. Agents import their
 text from here; nothing in this package builds an agent, calls a model or reads a setting.
 `persona.py` and `persona_voice.py` hold the personas.
 
