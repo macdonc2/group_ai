@@ -12,7 +12,7 @@ headline and the start of the text. Return exactly one label per ref.
 
 reason: under 20 words, what decided politics and tone.
 
-topic: the closest one. What the story is about counts, not the site it came from.
+topic: the closest one. What the story is about counts, not the site it came from, except for houston.
 - science: discoveries, space, nature, health, mathematics
 - technology: devices, engineering, software, computing, security
 - ai: artificial intelligence and machine learning, including research that is mainly about a model

@@ -14,7 +14,7 @@ import yaml
 from pydantic import BaseModel
 
 from agent_system.adapters.outbound.llm.news_agent import StoryText, label_stories
-from agent_system.domain.news.filter import is_shown
+from agent_system.domain.news.filter import is_shown, placed
 from agent_system.domain.news.models import StoryLabel, Topic
 from agent_system.domain.news.sources import SOURCE_BY_ID
 
@@ -43,7 +43,7 @@ def load_cases(path: Path = FIXTURE) -> list[HeadlineCase]:
 def passed(case: HeadlineCase, label: StoryLabel | None) -> bool:
     """A story without a label is hidden in the app, but here it is a failure either way."""
     return (label is not None and is_shown(label) == (case.expect == "show")
-            and case.topic in (None, label.topic))
+            and case.topic in (None, placed(label, SOURCE_BY_ID[case.source]).topic))
 
 
 async def run_news_labels(*, model: Any, repeats: int = 1) -> list[tuple[HeadlineCase, StoryLabel | None]]:
