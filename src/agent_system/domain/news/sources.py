@@ -49,8 +49,6 @@ SOURCES: tuple[NewsSource, ...] = (
                feed_url="https://houston.culturemap.com/feeds/feed.rss", homepage="https://houston.culturemap.com"),
     NewsSource(id="houstonia", name="Houstonia", topic=Topic.HOUSTON,
                feed_url="https://www.houstoniamag.com/feed", homepage="https://www.houstoniamag.com"),
-    NewsSource(id="houston_food_finder", name="Houston Food Finder", topic=Topic.HOUSTON,
-               feed_url="https://houstonfoodfinder.com/feed/", homepage="https://houstonfoodfinder.com"),
     NewsSource(id="innovationmap_houston", name="InnovationMap Houston", topic=Topic.HOUSTON,
                feed_url="https://houston.innovationmap.com/feeds/feed.rss", homepage="https://houston.innovationmap.com"),
     NewsSource(id="nasa_johnson", name="NASA Johnson Space Center", topic=Topic.HOUSTON,

@@ -39,6 +39,7 @@ Read live on 2026-12-29: 12 of the 13. The Daily WTF's feed redirects to feeds.f
 which the test machine could not reach. That machine needs a proxy, so the run used a plain HTTP
 client in place of the guarded one; the first run on a normal network is still to be checked. Positive News and Improbable Research were left out
 because both answer automated readers with a browser check, which this app does not work around.
+All five Houston sources were read the same way that day. Houston Food Finder was left out: it has turned its feed off.
 
 ## Routes
 
