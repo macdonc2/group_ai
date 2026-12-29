@@ -23,8 +23,9 @@ from agent_system.adapters.outbound.news.checker import (
 )
 from agent_system.adapters.outbound.persistence.database import Database
 from agent_system.adapters.outbound.persistence.news_repository import SQLAlchemyNewsRepository
-from agent_system.domain.news.filter import is_shown
+from agent_system.domain.news.filter import is_shown, placed
 from agent_system.domain.news.models import Politics, Story, StoryLabel, Tone, Topic
+from agent_system.domain.news.sources import SOURCE_BY_ID
 from agent_system.evals.news_labels import load_cases
 from tests.unit.news.samples import NOW, days
 
@@ -53,6 +54,14 @@ def _scripted(*answers):
 def test_central_politics_and_rage_bait_are_dropped_and_nothing_else():
     dropped = {(p, t) for p in Politics for t in Tone if not is_shown(LABEL.model_copy(update={"politics": p, "tone": t}))}
     assert dropped == {(p, t) for p in Politics for t in Tone if p == "central" or t == "rage_bait"}
+
+
+def test_only_and_all_stories_of_a_houston_source_are_houston():
+    def topic(source, said):
+        return placed(LABEL.model_copy(update={"topic": Topic(said)}), SOURCE_BY_ID[source]).topic
+    assert [topic("houstonia", said) for said in Topic] == ["houston"] * len(Topic)
+    assert topic("nasa", "houston") == "science"
+    assert [topic("nasa", said) for said in Topic if said != "houston"] == [said for said in Topic if said != "houston"]
 
 
 async def test_labels_are_matched_by_ref_and_a_missing_one_is_asked_for_again():

@@ -23,16 +23,23 @@ appeared; a hidden story has no other way back.
 
 The list is `SOURCES` in `domain/news/sources.py`, and that file is the only place to change it.
 Delete an entry and its stories stop being shown; add one and it is read the next time
-someone opens the feed. Each source has a usual topic: `science`, `technology`, `ai`, `good_news`
-or `funny`.
+someone opens the feed. Each source has a usual topic: `science`, `technology`, `ai`, `good_news`,
+`funny` or `houston`.
 
 The list is the first thing that keeps politics out: no general news outlets and no social media.
 The filter below catches the stories a listed site publishes all the same.
+
+**Houston** is a place, not a subject. Every story from a Houston source is served under Houston, and only
+those, whatever topic the model gave (`placed` in `domain/news/filter.py`), so local food and events do not
+fill Good news. They are in All too. The sources cover weather, food, events, space and local business.
+The newspaper, the TV stations and public radio are left out, because they carry crime and city politics. A story that
+NASA's main feed and Johnson Space Center's both carry is kept once, under whichever was read first.
 
 Read live on 2026-12-29: 12 of the 13. The Daily WTF's feed redirects to feeds.feedburner.com,
 which the test machine could not reach. That machine needs a proxy, so the run used a plain HTTP
 client in place of the guarded one; the first run on a normal network is still to be checked. Positive News and Improbable Research were left out
 because both answer automated readers with a browser check, which this app does not work around.
+All five Houston sources were read the same way that day. Houston Food Finder was left out: it has turned its feed off.
 
 ## Routes
 
@@ -83,7 +90,8 @@ python -m agent_system.evals news-labels
 ```
 
 The headlines are in `evals/news_fixtures/headlines.yaml`. Change `expect` where you disagree, then
-the wording or the rule until they match. Not yet run with a real model as of 2026-12-29.
+the wording or the rule until they match. The real model got 23 of 23 on
+2026-12-29, before Houston was added. The Houston headlines and the reworded prompt have not been run with it yet.
 
 ## When feeds are read
 

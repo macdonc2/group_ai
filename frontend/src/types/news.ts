@@ -1,4 +1,4 @@
-export type NewsTopic = 'science' | 'technology' | 'ai' | 'good_news' | 'funny';
+export type NewsTopic = 'science' | 'technology' | 'ai' | 'good_news' | 'funny' | 'houston';
 export type NewsMark = 'saved' | 'hidden';
 
 export interface NewsStory {

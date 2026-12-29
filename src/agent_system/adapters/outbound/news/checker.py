@@ -24,7 +24,7 @@ from agent_system.adapters.outbound.telemetry import (
     install_llm_capture,
     set_current_node,
 )
-from agent_system.domain.news.filter import is_shown
+from agent_system.domain.news.filter import is_shown, placed
 from agent_system.domain.news.models import StoryLabel
 from agent_system.domain.news.sources import SOURCE_BY_ID
 
@@ -116,7 +116,7 @@ class StoryChecker:
                     await repo.put_failed_label(story.id, problem or NO_LABEL, now,
                                                 failed_for=self._user_id if problem else None)
                 else:
-                    await repo.put_label(story.id, label, now)
+                    await repo.put_label(story.id, placed(label, SOURCE_BY_ID[story.source_id]), now)
                     done.append(label)
             await session.commit()
 

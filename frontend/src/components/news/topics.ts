@@ -1,4 +1,4 @@
-import { Bot, Cpu, FlaskConical, Laugh, Sun, type LucideIcon } from 'lucide-react';
+import { Bot, Cpu, FlaskConical, Laugh, MapPin, Sun, type LucideIcon } from 'lucide-react';
 import type { NewsTopic } from '../../types/news';
 
 interface TopicLook {
@@ -14,6 +14,7 @@ export const TOPICS: Record<NewsTopic, TopicLook> = {
   ai: { label: 'AI & ML', icon: Bot, text: 'text-violet-700 dark:text-violet-300', tint: 'bg-violet-100 dark:bg-violet-950' },
   good_news: { label: 'Good news', icon: Sun, text: 'text-amber-700 dark:text-amber-300', tint: 'bg-amber-100 dark:bg-amber-950' },
   funny: { label: 'Funny', icon: Laugh, text: 'text-pink-700 dark:text-pink-300', tint: 'bg-pink-100 dark:bg-pink-950' },
+  houston: { label: 'Houston', icon: MapPin, text: 'text-stone-700 dark:text-stone-300', tint: 'bg-stone-200 dark:bg-stone-800' },
 };
 
 export const TOPIC_ORDER = Object.keys(TOPICS) as NewsTopic[];

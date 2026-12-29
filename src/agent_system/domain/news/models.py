@@ -15,6 +15,7 @@ class Topic(StrEnum):
     AI = "ai"
     GOOD_NEWS = "good_news"
     FUNNY = "funny"
+    HOUSTON = "houston"          # a place, not a subject: every story of a Houston source, and no other
 
 
 class Politics(StrEnum):
