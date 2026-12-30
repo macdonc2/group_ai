@@ -303,6 +303,54 @@ Not recorded, on purpose:
 - **Tools that compute instead of fetch:** `find_path`, `graph_summary`, `summarize_user_knowledge`,
   the calculator, the map. Their output is in `tool_calls`.
 
+### A retrieval test set for memory
+
+The chat suites cannot say how good retrieval is. `memory_retrieval` seeds about ten facts, so the
+right one never has competition, and it scores by substring, so a hit is a string that happens to
+match. A retrieval test set fixes both: a few hundred stored items, an id on each, and questions
+that name the ids of the items that answer them.
+
+The set is `evals/retrieval_sets/memory.yaml`, read by `evals/retrieval_set.py`. Everything in it
+is invented.
+
+| Part | What it is |
+|---|---|
+| The asker's items | 251 stored messages from one made-up person over about a year: family, pets, work, health, food, the house, travel, money. Each is one message, the unit the memory search returns |
+| The second user's items | 60 messages from another made-up user in the same index. 40 were written to sit beside one of the asker's items (`crowds`): the same kind of fact with different details. None may ever be returned for the asker |
+| `plain` questions (35) | One item answers it, asked in the person's own words |
+| `hard` questions (33) | One item answers it, and two named look-alikes share its vocabulary without answering it: the other pet's vet visit, the other person's birthday, last year's trip |
+| `multi` questions (12) | The answer needs every gold item, two or three of them |
+
+A set is refused when it is malformed: an id used twice, a gold item that does not exist or
+belongs to the other user, a hard question with fewer than two look-alikes, an item that is both
+gold and a look-alike. Size is checked separately, because a set under construction should still
+load: at least 60 questions, a third of them hard.
+
+Two wording checks run without a model:
+
+- **A question must not copy its answer.** If 80% or more of a question's content words appear in
+  its gold item, it tests string matching. The report lists these.
+- **A look-alike must look alike.** One that shares no content word with the answer is listed.
+
+```bash
+python -m agent_system.evals retrieval-set            # counts, wording problems, ready or not
+python -m agent_system.evals retrieval-set --sheet    # every question with its answer and look-alikes
+```
+
+**How the questions were made, and what is left for a person.** The method this follows has a
+model write questions from the corpus, a person rate a sample for realism, a model rate the rest
+against those ratings, and the weakest dropped. Here the corpus and the questions were written
+together by a model and no automatic rating pass was run, because 80 questions are few enough for
+a person to read all of them. Each question carries `status` (`draft`, `kept`, `dropped`) and
+`realism` (1 to 5) for that reader. A dropped question leaves every run; the report says how many
+are still unread.
+
+`seed_corpus` stores the items through the real graph adapter, each user's under their own id,
+and returns `set item id -> stored node id`. A retrieval run scores by that map.
+
+Not in the set: questions from real conversations. Those, if kept at all, stay in the production
+database and never in the repository.
+
 ### The two engines leave different traces
 
 | | State machine (`CHAT_ENGINE=fsm`) | Tool loop (`CHAT_ENGINE=loop`) |

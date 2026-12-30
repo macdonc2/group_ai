@@ -78,7 +78,7 @@ sections below; where a section says otherwise, this table wins.
 | C6-9 | Simulated users | Not now | — | — |
 | C6-10 | Coherence checks on a turn, only for a defined failure | Code | Small | C6-2 shows a recurring kind |
 | C7-1 | Record every retrieved item on the trace, on both engines, and show it in Review. **Built** | Code | Medium | — |
-| C7-2 | A retrieval test set for memory: made-up corpus, item ids, hard look-alikes, a second user | Code, a few cents | Medium | — |
+| C7-2 | A retrieval test set for memory: made-up corpus, item ids, hard look-alikes, a second user. **Built; questions unread** | Code, a few cents | Medium | — |
 | C7-3 | Ranking measures and a retrieval-only run with no chat model | Code | Small | C7-2 |
 | C7-4 | Settle three findings from the code by a failing case, then a fix | Code | Small | C7-3 |
 | C7-5 | Stored unit and cut-offs as settings: a small grid per path | Code | Medium | C7-3 |
@@ -1279,6 +1279,14 @@ them. Traces stored before this have no rank and, for tool lookups, no record at
   with the ids of the right items. Never in the repository.
 
 Done when: at least 60 questions, a third of them hard, each with its right item ids.
+
+**Built**, except the real questions, which wait on decision 2. `evals/retrieval_sets/memory.yaml`
+holds 251 items for the asker, 60 for a second user (40 written to crowd), and 80 questions:
+35 plain, 33 hard, 12 several-item. The questions were written with the corpus and no model
+rating pass was run; the owner reads all 80 and marks each kept or dropped, with a realism
+rating. `python -m agent_system.evals retrieval-set` checks the set and prints the reading
+sheet. Whether the hard questions are in fact hard for the app's search is not known until
+C7-3 runs them.
 
 #### C7-3. Measures and a retrieval-only run
 
