@@ -18,11 +18,20 @@ def trace(user: str, *calls: dict, error: str | None = None, response: str = "He
 def test_a_clean_turn_has_no_flags_and_is_still_counted():
     flags, stats = check_turn(trace("Find a taco place nearby", search("taco restaurants near me")))
     assert flags == []
-    assert stats == {"tool_calls": 1, "tool_failures": 0, "searches": 1, "searches_empty": 0}
+    assert stats == {"tool_calls": 1, "tool_failures": 0, "searches": 1, "searches_empty": 0,
+                     "history_omitted": 0, "history_clipped": 0}
 
 
 def test_a_turn_with_no_tools_is_checked_too():
-    assert check_turn(trace("hello")) == ([], {"tool_calls": 0, "tool_failures": 0, "searches": 0, "searches_empty": 0})
+    assert check_turn(trace("hello")) == ([], {"tool_calls": 0, "tool_failures": 0, "searches": 0, "searches_empty": 0,
+                                               "history_omitted": 0, "history_clipped": 0})
+
+
+def test_history_the_model_could_not_see_is_a_fact_and_not_a_flag():
+    turn = {**trace("and the third one?"), "history": {"shown": 4, "omitted": 6, "clipped": 1}}
+    flags, stats = check_turn(turn)
+    assert flags == []
+    assert (stats["history_omitted"], stats["history_clipped"]) == (6, 1)
 
 
 @pytest.mark.parametrize("said", [

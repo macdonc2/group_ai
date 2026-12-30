@@ -172,6 +172,9 @@ class TurnTrace:
     response: str | None = None
     error: str | None = None
     error_cause: str | None = None  # why the model provider refused, when it did (llm/failures.py)
+    # how much of the conversation the model was shown this turn: {"shown", "omitted", "clipped"}
+    # (llm/history.py). None when the turn did not build a history that way.
+    history: dict[str, int] | None = None
     total_ms: float | None = None
     # the open span that stands for this turn, kept until finish() when the block that opened
     # it ended first (bind_trace)
@@ -306,6 +309,9 @@ class TurnTrace:
             "response": _clip(self.response, 20000),
             "error": self.error,
             "error_cause": self.error_cause,
+            # earlier messages left out of the prompt, and messages cut short. A reader cannot
+            # call a failure "truncation" without knowing the model could not see the turn.
+            "history": self.history,
             # validated context: which passages the model was given, what was rejected, and the
             # check of the reply's links against them (llm/context.py)
             "context": getattr(self, "context", None),

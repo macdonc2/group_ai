@@ -103,6 +103,8 @@ export interface TurnTrace {
   usage: Usage;
   response: string | null;
   error: string | null;
+  // how much of the conversation the model was shown on this turn; absent on older traces
+  history?: { shown: number; omitted: number; clipped: number } | null;
 }
 
 export interface FsmTopology {
@@ -321,12 +323,60 @@ export interface CalibrationReport {
 // Trace review (evals/trace_review.py): a person reads their own real conversations and names
 // what went wrong. A unit is a whole conversation, or one stand-alone turn (recipe pitch, graph question).
 
+export type CriterionVerdict = 'pass' | 'fail';
+export type FailureKind = 'single_turn' | 'anchoring' | 'truncation' | 'instruction_drift' | 'memory_across_sessions' | 'unknown';
+
+/** The drill-down on a failed conversation of more than one turn. */
+export interface ReviewDiagnosis {
+  cannot_tell: boolean; // the reader could not say which turn went wrong first
+  kind: FailureKind | null;
+  decided_by: 'reading' | 'replay';
+}
+
 export interface TraceReview {
   passed: boolean | null;
   note: string;
   failure_modes: string[];
   first_bad_trace_id?: string | null; // the first turn that went wrong, for a failed conversation
+  tags?: string[]; // needed_correction (on a pass), not_the_model (on a fail)
+  criteria?: Record<string, CriterionVerdict>; // a verdict per criterion that has a rubric, apart from `passed`
+  diagnosis?: ReviewDiagnosis | null;
   updated_at?: string | null;
+}
+
+/** What a save sends. `tags`, `criteria` and `diagnosis` left out keep what is stored. */
+export interface ReviewSaveBody {
+  passed: boolean | null;
+  note: string;
+  failure_modes: string[];
+  first_bad_trace_id: string | null;
+  tags?: string[];
+  criteria?: Record<string, CriterionVerdict>;
+  diagnosis?: ReviewDiagnosis;
+}
+
+export interface RubricExample {
+  verdict: CriterionVerdict;
+  case: string;
+  why: string;
+}
+
+/** A written rule: a yes/no question, when it passes and fails, and how the hard cases go. */
+export interface Rubric {
+  question: string;
+  pass_when: string[];
+  fail_when: string[];
+  decision_rules: string[];
+  tiebreaker: string;
+  examples: RubricExample[];
+}
+
+export interface ReviewRubrics {
+  version: number;
+  tags: { name: string; applies_to: CriterionVerdict; meaning: string }[];
+  session: Rubric & { unjudged_when: string; add_ons: Record<string, string> };
+  criteria: (Rubric & { name: string; evaluator: 'judge' | 'code' })[];
+  failure_kinds: FailureKind[];
 }
 
 export interface ReviewQueueItem {
@@ -414,6 +464,14 @@ export interface ReviewSummary {
   settled_after: number;
   settled: boolean;
   sources: { source: string; traces: number; reviewed: number }[]; // `traces` counts units
+  tags?: Record<string, number>;
+  // explicit verdicts per criterion: the labels a judge for it will be tuned and tested on
+  criteria?: { criterion: string; checked: number; passed: number; failed: number; failed_on_passing: number }[];
+  // verdicts by number of turns; no rate under 5 judged conversations
+  by_length?: { turns: string; reviewed: number; passed: number; failed: number; undecided: number; too_few: boolean;
+                pass_rate: number | null; low: number | null; high: number | null }[];
+  drilldown?: { failed_multi_turn: number; first_bad_marked: number; cannot_tell: number; missing_first_bad: number;
+                missing_kind: number; kinds: Record<string, number> };
 }
 
 export type ReviewShow = 'unreviewed' | 'reviewed' | 'failed' | 'all';

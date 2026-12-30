@@ -138,7 +138,8 @@ Four things about this shape matter more than the rest:
 | Intervals, consistency, paired comparison | `evals/stats.py` |
 | Baseline carried in a file (for CI) | `evals/baseline_file.py` |
 | Human labels and grader calibration | `evals/calibration.py`, table `eval_human_labels` |
-| Trace review (error analysis) | `evals/trace_review.py`, tables `conversation_reviews`, `trace_reviews` |
+| Trace review (error analysis) | `evals/trace_review.py`, `evals/review_rubrics.yaml`, tables `conversation_reviews`, `trace_reviews`, `review_marks` (tags, verdicts per criterion), `review_diagnoses` (the drill-down on a failed multi-turn conversation) |
+| Corrected rate for a grader | `evals/true_rate.py` |
 | Evaluators built from failure modes | `evals/search_grounding.py`, suite `failure_modes` |
 | Checking the graders themselves | `evals/grader_check.py`, `evals/reference_check.py` |
 | Run fingerprints and case history | `evals/provenance.py` |
@@ -950,6 +951,34 @@ Five straight improvements are still not called. The test is two-sided and exact
 
 ---
 
+## From a grader's raw rate to the true rate
+
+A grader that is wrong some of the time gives a raw pass rate that differs from the true one.
+`evals/true_rate.py` corrects for that when a person has labelled a test set:
+
+```
+true rate = (raw + catches_failures - 1) / (passes_good + catches_failures - 1)
+```
+
+`passes_good` is the share of turns a person passed that the grader also passed;
+`catches_failures` is the share a person failed that the grader also failed. Example: a
+judge passes 90 of 100 new turns, keeps 95% of real passes and catches 80% of real fails.
+(0.90 + 0.80 - 1) / (0.95 + 0.80 - 1) = 0.933, so the raw 90% understated the truth.
+
+`corrected_rate(test_pairs, raw_passed, raw_total)` returns the raw rate, both grader rates,
+the corrected rate, and a 95% interval from resampling both the test set and the graded
+turns 20,000 times with a fixed seed. It refuses, with a reason, when either class has fewer
+than five labels, when the two grader rates sum to less than 1.05, or when more than a fifth
+of the resamples fall under that bar: a grader near chance cannot be corrected. `clipped`
+says the formula left 0 to 1 and was cut back, so the number is a bound.
+
+Two limits. A grader with no errors on a small test set looks perfect; ten labels cannot
+show a 5% error rate. And the correction assumes the grader behaves on live turns as it did
+on the test set, which failures written on purpose do not guarantee.
+
+Nothing calls this yet. Its first use is on the per-turn code checks, once reviewed
+conversations have been set aside as a test set.
+
 ## Checking the graders against a person
 
 An LLM judge is a model like any other. Until its verdicts have been compared with a person's on the same outputs, its scores are unvalidated, and agreement between two judges is not agreement with you.
@@ -1163,6 +1192,51 @@ turns share a conversation id only as a storage bucket), so there the unit is th
 failure rate for the app: the sample is small, one person labelled it, and a turn that looked
 fine may still have been wrong in a way the trace does not show. Use them to rank work, then
 measure the top failure modes properly with a suite case or an evaluator.
+
+### Written rules, tags and a verdict per criterion
+
+A verdict is only as good as the rule behind it, so the rules are written down and shown
+beside the form. They live in `evals/review_rubrics.yaml`: one rule for a whole conversation,
+and one rubric for each failure mode that has earned one. Each has a yes/no question, when it
+passes, when it fails, decision rules for the hard cases, a tiebreaker and made-up examples.
+The file's history is the record of every change to a rule.
+
+| What a review can now carry | Meaning |
+|---|---|
+| Tag `needed_correction` | The conversation passed, after the person corrected the assistant once |
+| Tag `not_the_model` | The conversation failed because of an outage, a crash or a display bug. Leave it out when the question is the model's behaviour |
+| A verdict per criterion | Pass or fail on one rubric, apart from the conversation's verdict |
+
+A criterion is judged on its own because the two can differ: a conversation passes when the
+person got what they came for, even if a search on the way was clumsy. That clumsy search is
+a fail on `bad_search_query` and nothing else. On a failed conversation, a failed
+criterion is also one of its failure modes, and the two are kept in step
+(`trace_review.reconcile_criteria`). With no verdict yet, the criterion's verdict is kept
+and the chip waits for the conversation to be failed. Explicit passes matter as much as fails: together they
+are the labels a judge for that criterion will later be tuned and tested on.
+
+### Where a long conversation went wrong
+
+A failed conversation of more than one turn gets two more answers:
+
+- **The first bad turn**, or an explicit "cannot tell".
+- **The kind of failure**: `single_turn` (it would have failed with no history at all),
+  `anchoring` (it held on to an earlier answer), `truncation` (it could not see the earlier
+  turn), `instruction_drift`, `memory_across_sessions`, or `unknown`.
+
+Each kind has a different fix, and `single_turn` is not a multi-turn problem at all. A save
+is not blocked when these are missing; the summary counts the ones still owed.
+
+To call something truncation the reader has to know what the model could see. Each trace now
+records it (`history`: messages shown, messages left out, messages cut short), Review shows
+it on the turn, and the per-turn checks store the count as a fact, not a flag.
+
+### Rates by conversation length
+
+The summary splits verdicts by the number of traced turns: 1, 2 to 4, 5 to 9, and 10 or
+more. Each bucket with at least five judged conversations shows a pass rate with a 95%
+interval; a thinner one says "too few". A pooled rate hides the place models most often get
+worse, which is late in a long conversation.
 
 What happens to a named failure mode next is the subject of the following section.
 
@@ -1579,6 +1653,19 @@ erDiagram
         json failure_modes
         string first_bad_trace_id
     }
+    review_marks {
+        string user_id
+        string unit_id "Unit.id, unique with user_id"
+        json tags "needed_correction, not_the_model"
+        json criteria "criterion to pass or fail"
+    }
+    review_diagnoses {
+        string user_id
+        string unit_id "Unit.id, unique with user_id"
+        bool cannot_tell
+        string kind "one of six failure kinds, or null"
+        string decided_by "reading or replay"
+    }
     trace_reviews {
         string trace_id FK
         string user_id
@@ -1643,10 +1730,11 @@ All endpoints are under `/api/v1/evals` and require a superuser. Runs and suites
 | GET | `/calibration?suite=` | Agreement between each grader and the human labels |
 | GET | `/review/queue?show=&source=&mode=&order=` | The caller's conversations (and stand-alone turns) to read, with any saved review. `order=random` is a fixed shuffle |
 | GET | `/review/unit?id=` | One conversation or stand-alone turn of the caller's: every turn in order with its trace, and the review |
-| PUT | `/review/unit?id=` | Save a review: `{passed: true|false|null, note, failure_modes, first_bad_trace_id}`; all empty removes it |
+| PUT | `/review/unit?id=` | Save a review: `{passed: true|false|null, note, failure_modes, first_bad_trace_id, tags, criteria, diagnosis}`; all empty removes it. `tags`, `criteria` and `diagnosis` left out keep what is stored |
+| GET | `/review/rubrics` | The written rules: the session rule, the tags, a rubric per criterion, and the failure kinds |
 | GET | `/review/unit/case?id=` | A draft eval case from a reviewed conversation, as YAML to copy and rewrite. Nothing is stored |
 | GET | `/review/checks?mode=` | How the search check lines up with the caller's labels for one failure mode |
-| GET | `/review/summary` | Verdict counts, failure modes by frequency, coverage by feature |
+| GET | `/review/summary` | Verdict counts, failure modes by frequency, coverage by feature, verdicts by conversation length, verdicts per criterion, tag counts, and how far failed multi-turn conversations are diagnosed |
 | POST | `/review/modes/rename` | Rename a failure mode across the caller's reviews: `{old, new}`; an existing name merges |
 | GET | `/graph` | Static FSM topology used by the tree |
 | GET | `/conversations` | The caller's conversations, with message and traced-turn counts |

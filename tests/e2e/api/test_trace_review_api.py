@@ -431,3 +431,144 @@ def test_a_failed_conversation_becomes_a_draft_case_up_to_the_turn_that_went_wro
     assert "engines" not in short["case"]
     assert searches["client"].get(f"{REVIEW}/unit/case", params={"id": "c:chat:conv-apple"},
                                   headers=searches["mallory"]).status_code == 404
+
+
+# -- tags, per-criterion verdicts, the drill-down, the split by length, the rubrics -----------
+
+
+def _rows(world, table: str) -> int:
+    with sqlite3.connect(world["db_path"]) as db:
+        return db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608 - a fixed table name
+
+
+def test_a_passing_conversation_keeps_a_tag_and_a_failed_criterion(world):
+    r = _save(world, RUNNING, passed=True, note="right answer, clumsy search", tags=["needed_correction", "not_the_model"],
+              criteria={"bad_search_query": "fail", "map_shows_too_little": "pass", "made_up": "fail"})
+    assert r.status_code == 200, r.text
+    review = r.json()["review"]
+    assert review["tags"] == ["needed_correction"]            # the tag for a failure does not fit a pass
+    assert review["criteria"] == {"bad_search_query": "fail", "map_shows_too_little": "pass"}
+    assert review["failure_modes"] == []
+    assert review["diagnosis"] is None
+    assert _unit(world, RUNNING).json()["review"]["criteria"]["bad_search_query"] == "fail"
+    by_id = {item["id"]: item for item in _queue(world, show="all")["items"]}
+    assert by_id[RUNNING]["review"]["tags"] == ["needed_correction"]
+
+
+def test_a_failed_criterion_on_a_failed_conversation_gets_its_chip_and_a_chip_means_fail(world):
+    review = _save(world, SOLO, passed=False, failure_modes=["map_shows_too_little"],
+                   criteria={"bad_search_query": "fail", "map_shows_too_little": "pass"}).json()["review"]
+    assert review["failure_modes"] == ["map_shows_too_little", "bad_search_query"]
+    assert review["criteria"] == {"bad_search_query": "fail", "map_shows_too_little": "fail"}
+
+
+def test_a_save_from_a_list_view_leaves_tags_criteria_and_the_drill_down_alone(world):
+    _save(world, RUNNING, passed=False, note="lost the thread", tags=["not_the_model"], criteria={"map_shows_too_little": "pass"},
+          diagnosis={"cannot_tell": True, "kind": "anchoring"})
+    review = _save(world, RUNNING, passed=False, note="lost the thread, edited").json()["review"]   # no new fields sent
+    assert review["tags"] == ["not_the_model"]
+    assert review["criteria"] == {"map_shows_too_little": "pass"}
+    assert review["diagnosis"] == {"cannot_tell": True, "kind": "anchoring", "decided_by": "reading"}
+
+
+def test_the_drill_down_follows_the_verdict_and_the_marked_turn(world):
+    saved = _save(world, RUNNING, passed=False, diagnosis={"cannot_tell": True, "kind": "truncation", "decided_by": "replay"})
+    assert saved.json()["review"]["diagnosis"] == {"cannot_tell": True, "kind": "truncation", "decided_by": "replay"}
+    marked = _save(world, RUNNING, passed=False, first_bad_trace_id="run-2", diagnosis={"cannot_tell": True, "kind": "truncation"})
+    assert marked.json()["review"]["diagnosis"]["cannot_tell"] is False      # a marked turn wins over "cannot tell"
+    assert marked.json()["review"]["first_bad_trace_id"] == "run-2"
+    assert _save(world, RUNNING, passed=False, diagnosis={"kind": "made up"}).status_code == 422
+    # a one-turn conversation has nothing to drill into
+    assert _save(world, SOLO, passed=False, diagnosis={"cannot_tell": True, "kind": "anchoring"}).json()["review"]["diagnosis"] is None
+    # and a conversation that now passes loses its drill-down
+    assert _save(world, RUNNING, passed=True).json()["review"]["diagnosis"] is None
+    assert _rows(world, "review_diagnoses") == 0
+
+
+def test_removing_a_review_removes_what_hangs_off_it(world):
+    _save(world, RUNNING, passed=False, tags=["not_the_model"], criteria={"bad_search_query": "fail"},
+          diagnosis={"cannot_tell": True})
+    assert (_rows(world, "review_marks"), _rows(world, "review_diagnoses")) == (1, 1)
+    assert _save(world, RUNNING, passed=None, note="", failure_modes=[], tags=[], criteria={}).json() == {"review": None}
+    assert (_rows(world, "review_marks"), _rows(world, "review_diagnoses"), _rows(world, "conversation_reviews")) == (0, 0, 0)
+
+
+def test_one_admin_never_sees_anothers_tags_on_a_conversation_with_the_same_id(world):
+    _save(world, RUNNING, passed=True, tags=["needed_correction"], criteria={"bad_search_query": "fail"})
+    assert _unit(world, RUNNING, "mallory").json()["review"] is None
+    mallory = _save(world, RUNNING, "mallory", passed=True).json()["review"]
+    assert (mallory["tags"], mallory["criteria"]) == ([], {})
+
+
+def test_the_summary_splits_by_length_and_reports_criteria_tags_and_diagnosis(world):
+    _save(world, RUNNING, passed=False, failure_modes=["bad_search_query"], tags=["not_the_model"],
+          first_bad_trace_id="run-2", diagnosis={"kind": "anchoring"})
+    _save(world, SOLO, passed=True, tags=["needed_correction"], criteria={"bad_search_query": "fail", "map_shows_too_little": "pass"})
+    _save(world, JOURNAL, passed=True)
+    summary = world["client"].get(f"{REVIEW}/summary", headers=world["alice"]).json()
+    rows = {row["turns"]: row for row in summary["by_length"]}
+    assert (rows["1"]["reviewed"], rows["1"]["passed"]) == (2, 2)
+    assert (rows["2-4"]["reviewed"], rows["2-4"]["failed"], rows["2-4"]["too_few"]) == (1, 1, True)
+    assert summary["tags"] == {"needed_correction": 1, "not_the_model": 1}
+    criteria = {row["criterion"]: row for row in summary["criteria"]}
+    assert criteria["bad_search_query"] == {"criterion": "bad_search_query", "checked": 2, "passed": 0, "failed": 2,
+                                            "failed_on_passing": 1}
+    assert criteria["map_shows_too_little"]["passed"] == 1
+    assert summary["drilldown"] == {"failed_multi_turn": 1, "first_bad_marked": 1, "cannot_tell": 0, "missing_first_bad": 0,
+                                    "missing_kind": 0, "kinds": {"anchoring": 1}}
+
+
+def test_renaming_a_failure_mode_away_takes_the_failed_criterion_with_it(world):
+    _save(world, RUNNING, passed=False, criteria={"bad_search_query": "fail"})
+    r = world["client"].post(f"{REVIEW}/modes/rename", json={"old": "bad_search_query", "new": "search went wrong"},
+                             headers=world["alice"])
+    assert r.status_code == 200, r.text
+    review = _unit(world, RUNNING).json()["review"]
+    assert review["failure_modes"] == ["search went wrong"]
+    assert review["criteria"] == {}
+
+
+def test_the_rubrics_are_served_to_admins_only(world):
+    r = world["client"].get(f"{REVIEW}/rubrics", headers=world["alice"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [c["name"] for c in body["criteria"]][:1] == ["bad_search_query"]
+    assert body["session"]["question"].endswith("?")
+    assert "anchoring" in body["failure_kinds"]
+    assert [t["name"] for t in body["tags"]] == ["needed_correction", "not_the_model"]
+    assert world["client"].get(f"{REVIEW}/rubrics", headers=world["bob"]).status_code == 403
+
+
+def test_a_turn_says_how_much_history_the_model_could_not_see(world):
+    with sqlite3.connect(world["db_path"]) as db:
+        trace = json.loads(db.execute("SELECT trace FROM turn_traces WHERE id = 'run-3'").fetchone()[0])
+        trace["history"] = {"shown": 4, "omitted": 6, "clipped": 0}
+        db.execute("UPDATE turn_traces SET trace = ? WHERE id = 'run-3'", (json.dumps(trace),))
+    turns = _unit(world, RUNNING).json()["turns"]
+    assert turns[2]["trace"]["history"] == {"shown": 4, "omitted": 6, "clipped": 0}
+    assert turns[0]["trace"].get("history") is None
+
+
+def test_flipping_a_pass_to_a_fail_from_a_list_view_keeps_the_failed_criterion(world):
+    """The label a judge will be tuned on must survive a save that knows nothing of criteria."""
+    _save(world, RUNNING, passed=True, criteria={"bad_search_query": "fail", "answered_without_lookup": "pass"})
+    review = _save(world, RUNNING, passed=False, note="on reflection it did not help").json()["review"]
+    assert review["criteria"] == {"bad_search_query": "fail", "answered_without_lookup": "pass"}
+    assert review["failure_modes"] == ["bad_search_query"]
+    # once failed, a chip removed from a list view does take its verdict with it
+    review = _save(world, RUNNING, passed=False, note="on reflection it did not help").json()["review"]
+    assert review["failure_modes"] == []
+    assert review["criteria"] == {"answered_without_lookup": "pass"}
+
+
+def test_a_note_with_no_verdict_keeps_a_failed_criterion_without_a_chip(world):
+    review = _save(world, RUNNING, note="not sure yet", criteria={"bad_search_query": "fail"}).json()["review"]
+    assert review["passed"] is None
+    assert review["criteria"] == {"bad_search_query": "fail"}
+    assert review["failure_modes"] == []
+    review = _save(world, RUNNING, passed=False, note="it failed").json()["review"]   # a list view gives the verdict
+    assert review["failure_modes"] == ["bad_search_query"]
+
+
+def test_an_unknown_tag_is_refused(world):
+    assert _save(world, RUNNING, passed=True, tags=["needed_a_nap"]).status_code == 422

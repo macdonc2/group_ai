@@ -162,5 +162,10 @@ def check_turn(trace: dict[str, Any], earlier: list[dict[str, Any]] | None = Non
         flags.append("claims_without_lookup")
     if unreported_page_failures(trace):
         flags.append("page_failure_unreported")
+    # A fact, not a flag: how many earlier messages the model could not see. It is the
+    # denominator for "does the agent get worse once it cannot see the start".
+    history = trace.get("history") or {}
     return flags, {"tool_calls": len(calls), "tool_failures": len(failed),
-                   "searches": len(searches), "searches_empty": len(empty)}
+                   "searches": len(searches), "searches_empty": len(empty),
+                   "history_omitted": int(history.get("omitted") or 0),
+                   "history_clipped": int(history.get("clipped") or 0)}
