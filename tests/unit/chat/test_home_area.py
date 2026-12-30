@@ -93,7 +93,7 @@ async def test_a_chat_turn_reads_the_home_area_gives_it_to_the_model_and_keeps_i
     assert "Home area, from memory" in instructions[0]
     assert "Fernwood, Springfield" in instructions[0]
     stored = deps.trace.to_dict()
-    assert [r["hits"] for r in stored["retrievals"] if r["source"] == "home_area"] == [[{"place": "Fernwood, Springfield"}]]
+    assert [r["hits"] for r in stored["retrievals"] if r["source"] == "home_area"] == [[{"place": "Fernwood, Springfield", "rank": 1}]]
 
 
 async def test_a_chat_turn_without_a_stored_home_says_nothing_about_one(monkeypatch):

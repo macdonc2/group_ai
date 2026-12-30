@@ -4,7 +4,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic_graph import BaseNode, Edge, End, GraphRunContext
 
@@ -120,25 +120,11 @@ def _is_question(text: str) -> bool:
     return t.endswith("?") or (len(t) < 120 and bool(_QUESTION_START.match(t)) and "remember" not in t.lower())
 
 
-def _retrieval_hits_from_tool(data) -> list[dict]:
-    """Flatten a recall tool's ToolResult.data into ranked retrieval hits for the trace."""
-    if isinstance(data, list):
-        return [{"type": "message", "role": m.get("role"), "content": m.get("content"),
-                 "created_at": str(m.get("created_at"))} for m in data if isinstance(m, dict)]
-    if not isinstance(data, dict):
-        return []
-    hits: list[dict] = []
-    for fact in data.get("structured_profile") or []:
-        hits.append({"type": "profile", "content": fact})
-    for key in ("people", "pets"):
-        for fact in data.get(key) or []:
-            hits.append({"type": key[:-1] if key == "pets" else "person", "content": fact if isinstance(fact, str) else str(fact)})
-    for m in data.get("semantic_matches") or []:
-        hits.append({"type": "semantic", "id": m.get("id"), "score": m.get("score"), "role": m.get("role"),
-                     "content": m.get("content")})
-    for k in data.get("from_knowledge_graph") or []:
-        hits.append({"type": f"kg:{k.get('type')}", "content": k.get("label")})
-    return hits
+def related_history_limit(conversation: Any) -> int:
+    """How many past messages from other conversations the reply's prompt shows: 5 on the
+    first message of a conversation, 10 after. The trace's used-in-prompt flag reads the same
+    number, so the two cannot drift apart."""
+    return 5 if len(conversation.get_context_messages()) <= 1 else 10
 
 
 _TENTATIVE_HINTS = ("not as accepted", "not accepted", "tentative", "unaccepted", "as maybe", "as optional", "pencil")
@@ -667,6 +653,11 @@ class CreatePlan(BaseNode[WorkflowState, AgentDependencies, WorkflowResult]):
                         except Exception as entity_err:
                             logger.warning(f"Entity lookup failed for {entity_name}: {entity_err}")
                     
+                    # What the plan's prompt is told about the people and pets named. One item
+                    # per entity that was found, as it is written into the prompt.
+                    ctx.deps.record_retrieval(
+                        "plan_entity_lookup", ", ".join(unique_entities[:8]),
+                        [{"type": "entity", "content": info, "used_in_prompt": True} for info in entity_info_parts])
                     if entity_info_parts:
                         entity_context = "\n\nIMPORTANT ENTITY CONTEXT (use these specific details when planning — do NOT make up information about these people):\n" + "\n".join(f"- {p}" for p in entity_info_parts)
                         logger.info(f"Injecting entity context into planning: {entity_context}")
@@ -1407,9 +1398,12 @@ class ExecuteTool(BaseNode[WorkflowState, AgentDependencies, WorkflowResult]):
         tool_info = AVAILABLE_TOOLS[tool_name]
         tool_func = ctx.deps.tool_overrides.get(tool_name) or tool_info["function"]
         from agent_system.adapters.outbound.llm.context import bundle_for
+        from agent_system.adapters.outbound.telemetry import retrieval_hits
 
         bundle = bundle_for(ctx.state)
         web_rendered = False
+        fetched_data: Any = None                       # a recall or docs tool's data, turned into items below
+        fetched_hits: list[dict[str, Any]] | None = None
         
         try:
             # Hand the tool what it declares it needs. `tool_accepts` reads the function's
@@ -1452,20 +1446,22 @@ class ExecuteTool(BaseNode[WorkflowState, AgentDependencies, WorkflowResult]):
                 result = await run_tool(tool_name, tool_func, interceptor=ctx.deps.tool_interceptor, **tool_args)
 
             tool_ok = bool(result.success)
-            if ctx.deps.trace is not None and tool_name in ("recall_about_topic", "recall_from_period"):
-                ctx.deps.record_retrieval(f"tool:{tool_name}", str(public_args.get("topic") or public_args), _retrieval_hits_from_tool(result.data))
+            if tool_ok and tool_name in ("recall_about_topic", "recall_from_period", "search_internal_docs"):
+                # recorded below, once what the model is shown is known; nothing found is still a lookup
+                fetched_data = result.data if result.data is not None else []
             if result.success:
                 ctx.state.tool_result = result.message
                 if tool_name == "web_search" and isinstance(result.data, list):
                     # results become validated passages; only the bundle writes them into the prompt
-                    ctx.state.tool_result = bundle.render_web_results(
-                        bundle.add_web_results(result.data), empty=result.message or "No results found.")
+                    passages = bundle.add_web_results(result.data)
+                    ctx.state.tool_result = bundle.render_web_results(passages, empty=result.message or "No results found.")
                     web_rendered = True
+                    fetched_hits = retrieval_hits.web_result_hits(result.data, passages)
                 elif tool_name == "read_webpage" and isinstance(result.data, dict):
-                    ctx.state.tool_result = bundle.render_web_page(
-                        bundle.add_web_page(result.data.get("url"), result.data.get("text"), result.data.get("status")),
-                        failure=result.message)
+                    passage = bundle.add_web_page(result.data.get("url"), result.data.get("text"), result.data.get("status"))
+                    ctx.state.tool_result = bundle.render_web_page(passage, failure=result.message)
                     web_rendered = True
+                    fetched_hits = retrieval_hits.web_page_hits(result.data.get("url"), passage)
                 elif result.data:
                     # Format data nicely for the response
                     if isinstance(result.data, list):
@@ -1522,6 +1518,14 @@ class ExecuteTool(BaseNode[WorkflowState, AgentDependencies, WorkflowResult]):
             ctx.deps.trace.add_tool_call(
                 tool_name, public_args, ctx.state.tool_result, tool_ok, (time.perf_counter() - t_start) * 1000,
             )
+            # What the tool fetched, item by item, and whether each reached the model.
+            if tool_name == "search_internal_docs" and fetched_data is not None:
+                fetched_hits = retrieval_hits.doc_hits(fetched_data)
+            elif fetched_data is not None:
+                fetched_hits = retrieval_hits.recall_hits(fetched_data, ctx.state.tool_result or "")
+            if fetched_hits is not None:
+                asked = next((str(public_args[k]) for k in ("topic", "query", "url") if public_args.get(k)), str(public_args))
+                ctx.deps.record_retrieval(f"tool:{tool_name}", asked, fetched_hits)
         
         await ctx.deps.emit_event("tool_result", "ExecuteTool", f"Tool completed: {tool_name}", {
             "tool_name": tool_name,
@@ -1613,12 +1617,13 @@ class GenerateResponse(BaseNode[WorkflowState, AgentDependencies, WorkflowResult
 
                 related_history = bundle_for(ctx.state).add_history(
                     related_history, min_score=0.7, exclude_conversation=str(ctx.state.conversation.id))
+                in_prompt = related_history_limit(ctx.state.conversation)
                 ctx.deps.record_retrieval(
                     "semantic_search", ctx.state.user_input,
                     [{"id": m.get("id"), "score": m.get("score"), "role": m.get("role"),
-                      "content": m.get("content"), "used_in_prompt": i < 5}
+                      "content": m.get("content"), "used_in_prompt": i < in_prompt}
                      for i, m in enumerate(related_history)],
-                    limit=25, min_score=0.7,
+                    limit=25, min_score=0.7, in_prompt=in_prompt,
                 )
                 
                 if related_history:
@@ -2071,7 +2076,7 @@ When asked about capabilities, describe them clearly and offer to demonstrate. F
                 prompt_parts.append("[Related Past Discussions from Other Conversations]")
                 prompt_parts.append("(The user has discussed similar topics in earlier conversations:)")
             
-            limit = 5 if is_first_message else 10
+            limit = related_history_limit(ctx.state.conversation)
             for msg in related_history[:limit]:
                 role = "User" if msg.get("role") == "user" else "You (previously)"
                 content = msg.get("content", "")[:300]

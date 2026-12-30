@@ -40,6 +40,9 @@ export interface RetrievalHit {
   score?: number | null;
   content?: string;
   used_in_prompt?: boolean;
+  rank?: number;        // position as returned, 1 first (traces from before this was recorded have none)
+  url?: string;
+  truncated?: boolean;  // the text was cut for length before the model saw it
 }
 
 export interface TraceRetrieval {
@@ -49,6 +52,7 @@ export interface TraceRetrieval {
   source: string;
   query: string;
   params: Record<string, unknown>;
+  total?: number;       // how many came back; `hits` keeps the first 25
   hits: RetrievalHit[];
 }
 

@@ -95,7 +95,7 @@ svg .off { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }
   <p class="phase">Runbook</p>
   <h1>Evaluation playbook for LLM agents</h1>
   <p class="lede">What to do, in what order, to get from "it seems to work" to a failure rate you can defend. Seven phases, then the extra steps for multi-turn conversations. Each phase lists its activities, when it is finished, and what to avoid.</p>
-  <p class="note">Covers error analysis, labelling, automated evaluators, corrected rates and multi-turn conversations. Retrieval and tool use get their own sections when those chapters are read.</p>
+  <p class="note">Covers error analysis, labelling, automated evaluators, corrected rates, multi-turn conversations and retrieval. Tool use gets its own section when that chapter is read.</p>
   <nav aria-label="Sections">
     <ol>
       <li><a href="#loop">The loop</a></li>
@@ -106,6 +106,7 @@ svg .off { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }
       <li><a href="#p6">6 Validate and estimate</a></li>
       <li><a href="#p7">7 Fix and re-run</a></li>
       <li><a href="#multi">Multi-turn</a></li>
+      <li><a href="#rag">Retrieval</a></li>
       <li><a href="#upkeep">Upkeep</a></li>
       <li><a href="#numbers">Numbers</a></li>
     </ol>
@@ -547,6 +548,62 @@ Reply as JSON: {"reasoning": "...", "answer": "Pass" or "Fail"}</pre></div>
   </div>
 </section>
 
+<section id="rag">
+  <div class="col">
+    <p class="phase">Extension</p>
+    <h2>Retrieval and the answers built on it</h2>
+    <p class="goal">Goal: know, for every wrong answer, whether the right text never arrived or arrived and was misused.</p>
+    <p>A system that fetches text and then writes from it has two places to fail, and one end-to-end score cannot tell them apart. Measure the fetch on its own first. If the right text is not in front of the model, no prompt change will fix the answer.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 300" role="img" aria-label="A retrieval pipeline with a measurement at each stage: the first pass is measured on coverage with hit rate and share found; reranking is measured on order with reciprocal rank and graded gain; the answer is measured on faithfulness and relevance. Retrieval is measured first."><defs><marker id="a10" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box" x="12" y="40" width="200" height="96" rx="8"/><text class="t" x="112.0" y="66" text-anchor="middle">Question</text><text class="s" x="112.0" y="84" text-anchor="middle">From a test set where the</text><text class="s" x="112.0" y="99" text-anchor="middle">right items are known</text><rect class="box hot" x="252" y="40" width="200" height="96" rx="8"/><text class="t" x="352.0" y="66" text-anchor="middle">1 First pass</text><text class="s" x="352.0" y="84" text-anchor="middle">Cheap search over everything</text><text class="s" x="352.0" y="99" text-anchor="middle">returns k candidates</text><rect class="box" x="492" y="40" width="200" height="96" rx="8"/><text class="t" x="592.0" y="66" text-anchor="middle">2 Rerank (optional)</text><text class="s" x="592.0" y="84" text-anchor="middle">A careful reader reorders</text><text class="s" x="592.0" y="99" text-anchor="middle">the candidates</text><rect class="box" x="732" y="40" width="200" height="96" rx="8"/><text class="t" x="832.0" y="66" text-anchor="middle">3 Answer</text><text class="s" x="832.0" y="84" text-anchor="middle">The model writes from</text><text class="s" x="832.0" y="99" text-anchor="middle">the text it was given</text><path class="ar" d="M212 88.0L248 88.0" marker-end="url(#a10)"/><path class="ar" d="M452 88.0L488 88.0" marker-end="url(#a10)"/><path class="ar" d="M692 88.0L728 88.0" marker-end="url(#a10)"/><path class="ar thin" d="M352.0 136L352.0 178"/><text class="k" x="352.0" y="198" text-anchor="middle">COVERAGE</text><text class="s" x="352.0" y="218" text-anchor="middle">Hit rate at k</text><text class="s" x="352.0" y="234" text-anchor="middle">Share found at k</text><path class="ar thin" d="M592.0 136L592.0 178"/><text class="k" x="592.0" y="198" text-anchor="middle">ORDER</text><text class="s" x="592.0" y="218" text-anchor="middle">Reciprocal rank (one fact)</text><text class="s" x="592.0" y="234" text-anchor="middle">Graded gain (several items)</text><path class="ar thin" d="M832.0 136L832.0 178"/><text class="k" x="832.0" y="198" text-anchor="middle">THE ANSWER</text><text class="s" x="832.0" y="218" text-anchor="middle">Faithful to the text?</text><text class="s" x="832.0" y="234" text-anchor="middle">Relevant to the question?</text><line class="band" x1="252" y1="268" x2="692" y2="268"/><text class="l" x="472.0" y="288" text-anchor="middle">Measure this half first, with no model writing an answer</text><line class="band" x1="732" y1="268" x2="932" y2="268"/><text class="l" x="832.0" y="288" text-anchor="middle">Then this half</text></svg></div>
+    <figcaption>Each stage has its own question and its own measure. The first pass is judged on whether the right item is among the candidates; reranking on whether it is near the top; the answer on what it does with the text.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Writes or checks the test questions and which stored items answer each. Hand-rates a sample of generated questions. Chooses k from how the product is used. Labels faithfulness on real answers.</td></tr>
+      <tr><th>Code</th><td>Runs each question through the retriever alone. Computes the measures. Runs the grid over sizes and cut-offs. Fills the four-way table.</td></tr>
+      <tr><th>LLM</th><td>Drafts test questions from stored items, including hard ones. Rates the rest for realism after the person's sample. Judges faithfulness, once validated like any other judge.</td></tr>
+    </tbody></table></div>
+    <h3>Activities</h3>
+    <ol class="do">
+      <li><strong>Build a retrieval test set.</strong> Questions, each tied to the stored items that answer it. By hand is best. To go faster, have a model read each item, pull out one fact and write a question that fact answers; the right item is then known by construction.</li>
+      <li><strong>Add hard questions.</strong> Pick a target item, find items that look like it but lack the answer, and write a question only the target answers while borrowing the look-alikes' words. Without these, a keyword match scores well and tells you nothing.</li>
+      <li><strong>Filter the generated questions.</strong> Hand-rate a sample for realism, use those ratings as examples for a model that rates the rest, and drop the weakest. A 1-to-5 scale is fine here: it sorts test data, it does not measure the system.</li>
+      <li><strong>Add 20 to 30 real questions from logs</strong> before concluding anything. Generated questions are easier and narrower than real ones.</li>
+      <li><strong>Measure coverage first:</strong> hit rate at k (at least one right item in the top k) or share found at k (how many of the right items came back). Choose k from the question: 1 or 2 for a lookup, 5 to 10 for a summary.</li>
+      <li><strong>Then measure order:</strong> reciprocal rank when one fact answers the question; graded gain when several items matter and some are more useful than others. Read graded gain beside coverage, since a well-ordered list of weak items still scores high.</li>
+      <li><strong>Treat the stored unit as a setting.</strong> Try a small grid of sizes and overlaps, re-index for each, and measure on the same questions. Also try splitting at natural boundaries and prefixing each piece with its title.</li>
+      <li><strong>Evaluate the answer on two questions.</strong> Faithful: does it reflect the fetched text, without adding, leaving out or distorting. Relevant: does it answer what was asked. Give the faithfulness judge the text and the answer.</li>
+      <li><strong>Fill the four-way table for every failure</strong> (below), and put the effort where the counts are.</li>
+      <li><strong>When the model seems to ignore its text, swap the context.</strong> Replace the fetched text with unrelated text and ask again. If the answer hardly changes, it is answering from memory. Tell it to answer from the provided text and to say so when the text lacks the answer.</li>
+    </ol>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 290" role="img" aria-label="A two by two table for every failure: retrieval right or wrong against answer right or wrong. Right and right is working. Retrieval right and answer wrong is a generation problem. Retrieval wrong and answer wrong is a retrieval problem. Retrieval wrong and answer right is luck or the model answering from memory."><text class="k" x="400.0" y="46" text-anchor="middle">ANSWER RIGHT</text><text class="k" x="700.0" y="46" text-anchor="middle">ANSWER WRONG</text><text class="k" x="234" y="110.0" text-anchor="end">RIGHT TEXT FETCHED</text><text class="k" x="234" y="202.0" text-anchor="end">WRONG TEXT FETCHED</text><rect class="box" x="254" y="64" width="292" height="84" rx="8"/><text class="t" x="400.0" y="90" text-anchor="middle">Working</text><text class="s" x="400.0" y="108" text-anchor="middle">Nothing to do</text><rect class="box hot" x="554" y="64" width="292" height="84" rx="8"/><text class="t" x="700.0" y="90" text-anchor="middle">Generation problem</text><text class="s" x="700.0" y="108" text-anchor="middle">Fix the prompt or the model:</text><text class="s" x="700.0" y="123" text-anchor="middle">it had the text and misused it</text><rect class="box dash" x="254" y="156" width="292" height="84" rx="8"/><text class="t" x="400.0" y="182" text-anchor="middle">Luck, or answered from memory</text><text class="s" x="400.0" y="200" text-anchor="middle">Check with a context swap;</text><text class="s" x="400.0" y="215" text-anchor="middle">it will fail on what it does not know</text><rect class="box hot" x="554" y="156" width="292" height="84" rx="8"/><text class="t" x="700.0" y="182" text-anchor="middle">Retrieval problem</text><text class="s" x="700.0" y="200" text-anchor="middle">Fix the query, the index, the stored</text><text class="s" x="700.0" y="215" text-anchor="middle">unit or the cut-offs. Not the prompt</text></svg></div>
+    <figcaption>Sort every failure into one cell. The two shaded cells have different owners and different fixes; the dashed cell is the one that hides problems.</figcaption>
+  </figure>
+  <div class="col">
+    <div class="ex"><span class="tag">Example</span>
+      <p>The clinic assistant answers policy questions from the clinic's handbook, stored as 40 short sections. A patient asks about the fee for cancelling late and is told there is none. The handbook says 25 dollars inside 24 hours.</p>
+      <ul>
+        <li><strong>Test set:</strong> 60 questions. One hard one: "Is there a charge if I cancel the day before?" The section on <em>rescheduling</em> shares most of its words with the section on <em>cancelling</em> and says rescheduling is free.</li>
+        <li><strong>Coverage:</strong> hit rate at 5 is 0.92 overall, 0.70 on the hard questions. On this question the cancelling section is at position 7, outside the 5 that reach the model.</li>
+        <li><strong>Cell:</strong> wrong text fetched, answer wrong. A retrieval problem. Rewriting the prompt would not have helped.</li>
+        <li><strong>Fix and re-measure:</strong> prefixing each section with its heading lifts the hard-question hit rate to 0.88. A second failure remains where the right section is first and the reply still says "no fee": that one is a generation problem, and goes to the faithfulness judge.</li>
+      </ul></div>
+    <div class="done"><span class="tag">Finished when</span><p>Coverage and order are reported for the retriever on its own, including on hard and real questions; answers have a validated faithfulness check; and every failure sits in one cell of the table.</p></div>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>Reporting only an end-to-end score.</li>
+      <li>Trusting results on generated questions alone.</li>
+      <li>Using reciprocal rank for questions that need several items, or the reverse.</li>
+      <li>Leaving the stored unit at its first setting.</li>
+      <li>Judging an answer without the text it was built on.</li>
+    </ul></div>
+  </div>
+</section>
+
 <section id="upkeep">
   <div class="col">
     <p class="phase">Ongoing</p>
@@ -588,6 +645,9 @@ Reply as JSON: {"reasoning": "...", "answer": "Pass" or "Fail"}</pre></div>
       <tr><td class="n">95%</td><td>Bootstrap interval on the corrected rate</td></tr>
       <tr><td class="n">3–5 runs</td><td>Per trace, to test whether a judge's verdict is stable</td></tr>
       <tr><td class="n">2–4 / 5–9 / 10+</td><td>Turn-count buckets for reporting conversation pass rates</td></tr>
+      <tr><td class="n">k = 1–2 / 5–10</td><td>Items to fetch for a lookup / for a summary</td></tr>
+      <tr><td class="n">20–30</td><td>Real questions to add before trusting a generated retrieval test set</td></tr>
+      <tr><td class="n">0–3</td><td>Graded relevance scale, when order among several useful items matters</td></tr>
     </tbody>
   </table></div>
 </section>
