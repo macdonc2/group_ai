@@ -319,6 +319,11 @@ def _retrieval_set(args: argparse.Namespace) -> int:
     """Check a retrieval test set and print its counts, or the sheet a reader rules from. No model, no database."""
     from agent_system.evals.retrieval_set import load_retrieval_set
 
+    if args.review:
+        from agent_system.evals.retrieval_review import serve
+
+        serve(args.name, port=args.port)
+        return 0
     rset = load_retrieval_set(args.name)
     if args.sheet:
         print(rset.reading_sheet())
@@ -387,6 +392,9 @@ def main() -> None:
     rs = sub.add_parser("retrieval-set", help="Check a retrieval test set and print its counts (no model, no database)")
     rs.add_argument("--name", default="memory")
     rs.add_argument("--sheet", action="store_true", help="Print every question with its answer items and look-alikes, for reading")
+    rs.add_argument("--review", action="store_true",
+                    help="Open a local page to read each question and mark it kept or dropped; clicks are saved to the set's file")
+    rs.add_argument("--port", type=int, default=8765, help="Port for --review")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
