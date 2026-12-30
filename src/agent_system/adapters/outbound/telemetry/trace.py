@@ -226,11 +226,16 @@ class TurnTrace:
             "inputs": _clip(inputs or {}, 300),
         })
 
-    def add_retrieval(self, source: str, query: str, hits: list[dict[str, Any]], **params: Any) -> None:
+    def add_retrieval(self, source: str, query: str, hits: list[dict[str, Any]], *, total: int | None = None,
+                      **params: Any) -> None:
+        """One lookup: what was asked and what came back, in order. `rank` is the item's
+        position as returned (1 is first); `total` is how many came back before the cap of 25.
+        Pass `total` when the search found more than it handed over."""
         self.retrievals.append({
             "t_ms": self.now_ms(), "seq": self.current_seq, "node": _current_node.get(),
             "source": source, "query": _clip(query, 500), "params": _clip(params),
-            "hits": [_clip(h, 600) for h in hits[:25]],
+            "total": max(len(hits), total or 0),
+            "hits": [_clip({**h, "rank": rank}, 600) for rank, h in enumerate(hits[:25], 1)],
         })
 
     def add_tool_call(self, tool: str, arguments: dict[str, Any], result: str | None, success: bool, duration_ms: float) -> None:

@@ -33,6 +33,7 @@ from agent_system.adapters.outbound.llm import chat_agent as chat
 from agent_system.adapters.outbound.llm.failures import note_failure
 from agent_system.adapters.outbound.llm.journal_memory import day_label
 from agent_system.adapters.outbound.prompts.journal import AGENT as INSTRUCTIONS
+from agent_system.adapters.outbound.telemetry import retrieval_hits
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +134,13 @@ async def read_journal(ctx: RunContext[JournalDeps], date: str | None = None, da
         logger.warning("read_journal failed: %s: %s", type(exc).__name__, exc)
         return await chat._record(ctx, "read_journal", args, False, f"Tool failed: {type(exc).__name__}", started)
     if not rows:
-        return await chat._record(ctx, "read_journal", args, True, "No journal entries match.", started)
+        return await chat._record(ctx, "read_journal", args, True, "No journal entries match.", started,
+                                  fetched=(" ".join(f"{k}={v}" for k, v in args.items() if v), []))
     text = "\n\n".join(f"## {day_label(r['date'])} {r.get('time', '')}\n{r['body'].strip()[:1500]}" for r in rows)
-    return await chat._record(ctx, "read_journal", args, True,
-                              chat._clip(f"{len(rows)} entries (newest first)\n\n{text}",
-                                         hint="narrow the date range or add search words"), started)
+    shown = chat._clip(f"{len(rows)} entries (newest first)\n\n{text}", hint="narrow the date range or add search words")
+    asked = " ".join(f"{k}={v}" for k, v in args.items() if v)
+    return await chat._record(ctx, "read_journal", args, True, shown, started,
+                              fetched=(asked, retrieval_hits.journal_hits(rows, shown)))
 
 
 TOOL_NAMES = ("add_to_calendar", "get_upcoming_events", "list_entities", "read_journal", "recall_about_topic")

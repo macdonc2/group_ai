@@ -206,8 +206,8 @@ classDiagram
         inputs
     }
     class Retrieval {
-        source, query, params
-        hits: name, content, score, used_in_prompt
+        source, query, params, total
+        hits: rank, id, name, content, score, used_in_prompt
     }
     class ToolCall {
         tool, arguments
@@ -248,7 +248,7 @@ classDiagram
 | `user_input`, `response` | The message and the reply. The reply is kept up to 20,000 characters. |
 | `path`, `spans` | Every node visit in order, with start, end and duration. ReAct loops appear as repeated visits. Each span also carries the tokens, LLM time and cost of that visit. |
 | `decisions` | The **named predicate** behind each branch, with its result, the next node and its inputs. Recorded with `AgentDependencies.decide(...)`. |
-| `retrievals` | Hits from `semantic_search`, `graph_suggestions`, `entity_lookup`, the `intent_memory` lookup and the recall tools, with scores and `used_in_prompt`. At most 25 hits per lookup are kept. |
+| `retrievals` | One record per lookup: what was asked, how many items came back (`total`), and the items in the order they came back, each with its `rank` (1 is first), `score` where there is one, and `used_in_prompt`. Covers the automatic lookups (`semantic_search`, `graph_suggestions`, `entity_lookup`, `intent_memory`, `plan_entity_lookup`, `home_area`) and every tool that fetches text (`tool:recall_about_topic`, `tool:recall_from_period`, `tool:web_search`, `tool:read_webpage`, `tool:search_internal_docs`, `tool:read_journal`, `tool:search_cookbook`, `tool:search_web`, the memory lists `tool:list_entities` / `tool:list_known_people` / `tool:list_pets` / `tool:list_locations` / `tool:get_user_preferences`, `tool:get_upcoming_events`, `tool:get_houston_events`, `tool:recall_group_topic`, and the graph explorer's `tool:search_nodes`, `tool:get_node` and `tool:traverse`). A lookup that found nothing is recorded with no items; a tool that failed is not. At most 25 items per lookup are kept, 600 characters each. See [What was fetched, item by item](#what-was-fetched-item-by-item). |
 | `tool_calls` | Tool name, arguments, result, success and duration. A result is kept up to 4,000 characters. |
 | `steps` | Loop engine only: the turn as ordered, readable steps (model calls, tool calls, how it ended, the memory step). These are the same records the chat's Workflow Trace panel is sent while the turn runs, and what it gets back after a reload. Built in `telemetry/steps.py`; see the [README's chat loop section](../README.md#chat-loop-engine). |
 | `llm_calls` | Per model request: agent, model, input/output/cached tokens, duration, cost, a preview of the prompt and output, and `role` (`system` or `judge`). |
@@ -262,13 +262,54 @@ classDiagram
 
 Values are cut to a fixed size as they are recorded (`_clip` in `trace.py`), so a trace is bounded however long a web page or tool result was. The cost of that choice: a check that looks for a fact in a tool result does not see anything past the cut.
 
+### What was fetched, item by item
+
+A reply built on fetched text can go wrong in two places: the right text was never fetched, or
+it was fetched and the reply ignored or misread it. To tell them apart, the trace has to hold
+what came back, in what order, and what the model was shown. Every path that puts fetched text
+in front of the model records it through one function, `TurnTrace.add_retrieval`, and the items
+are built in one module, `adapters/outbound/telemetry/retrieval_hits.py`, so both engines and
+the journal and recipes agents record the same shape.
+
+| Field | Meaning |
+|---|---|
+| `rank` | Position as returned, 1 first. Added by the trace, so a caller cannot get it wrong |
+| `id` | The message id, passage handle (`w1`, `p1`) or library id, where the item has one |
+| `score` | The similarity or match score, where the search produces one |
+| `used_in_prompt` | Whether the model was shown the item. Decided from what was put in the prompt, not assumed |
+| `total` (on the lookup) | How many came back, before the cap of 25 kept on the trace |
+
+How `used_in_prompt` is decided, per path:
+
+| Path | Shown means |
+|---|---|
+| Automatic memory search | Within the first 5 on the first message of a conversation, the first 10 after. `related_history_limit` is the one number the prompt and the trace both read |
+| Recall tools, journal reads | The start of the item appears in the text the tool returned to the model, after clipping |
+| Web search | The result became a passage. A bad address or the size budget keeps one out |
+| Web page read | The page became a passage |
+| Internal docs | On the loop the first three sections; on the state machine all of them |
+| Cookbook and recipe web search | The recipe was in the list shown (the first 8 cookbook matches) |
+| Memory lists, calendar and public events | The record's name or title appears in the text the tool returned, after clipping |
+| Graph explorer | The node was in the lines listed: the first `limit` matches of a search, the links shown when a node is opened, the nodes a walk returned. `total` is how many matched, which can be more than the 25 kept |
+
+Review shows the lookups under each turn as "Looked up": the count found, the count shown to the
+model, and each item with its rank, its score and a "shown to the model" or "not shown" mark.
+
+Not recorded, on purpose:
+
+- **Research runs.** A run keeps its own record in the research tables: every source with an id,
+  and every finding tied to the source it came from. A run is not stored as a turn, so it does
+  not appear in Review; making it reviewable is a separate change.
+- **Tools that compute instead of fetch:** `find_path`, `graph_summary`, `summarize_user_knowledge`,
+  the calculator, the map. Their output is in `tool_calls`.
+
 ### The two engines leave different traces
 
 | | State machine (`CHAT_ENGINE=fsm`) | Tool loop (`CHAT_ENGINE=loop`) |
 |---|---|---|
 | `path` | Many nodes, for example `AnalyzeIntent → CheckPlan → SelectTool → ExecuteTool → EvaluateResult → GenerateResponse → FinalizeKnowledge` | `ChatLoop → FinalizeKnowledge`, or `ChatLoop` alone when the turn did not end in an answer |
 | `decisions` | One per branch, with the predicate | One: `loop ended with an answer` |
-| `retrievals` | Automatic lookups before the reply, plus the recall tools | Only what tools fetched; a tool result always reaches the prompt |
+| `retrievals` | Automatic lookups before the reply, plus every tool that fetches text | What tools fetched, recorded the same way |
 | `steps` | Empty | One per model call, tool call, note, ending and memory step |
 | Intent | Recorded on the `AnalyzeIntent` decision | None; the model decides as it goes |
 
@@ -751,7 +792,7 @@ attempt, for the facts the case names in `must_recall` and `should_recall`:
 | Stage | What happened | Where the fix is |
 |---|---|---|
 | `not_retrieved` | No search returned the fact | Retrieval: the query, the index, alias and attribute lookups |
-| `retrieved_not_in_prompt` | It came back but was cut before the prompt | Ranking and cut-offs (state machine only; on the loop a tool result is always in the prompt) |
+| `retrieved_not_in_prompt` | It came back but was cut before the prompt | Ranking and cut-offs. On either engine a tool can fetch more than it prints: the recall tool shows 8 of up to 10 messages |
 | `in_prompt_not_used` | The model had it and the reply does not show it | The prompt or the model |
 | `used` | Retrieved, in the prompt, and the reply passes its wording checks | |
 | `answered_without_retrieval` | The reply passes its wording checks with nothing retrieved | The case or the trace: a path that records no retrieval, or a check that needs no memory |

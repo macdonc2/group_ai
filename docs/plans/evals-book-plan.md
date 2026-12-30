@@ -10,13 +10,14 @@ counts are the reader's own labels.
 | Chapter | Topic | Status |
 |---|---|---|
 | 3 | Error analysis | Built: Evals → Review (Read, Note, Group, Count). See [evals.md](../evals.md#reading-real-turns-error-analysis) |
-| 4 | Collaborative evaluation | Planned below; nothing built |
-| 5 | Automated evaluators: code checks, pass/fail judges, corrected rates | Planned below; nothing built. It changes three Chapter 4 items (see "What Chapter 5 changes in Chapter 4") |
-| 6 | Multi-turn conversations: session first, then turn, then coherence | Planned below; nothing built. It overrules two Chapter 5 choices (see "What Chapter 6 changes in Chapter 5") |
-| 7 to 8 | Retrieval, tool use | Not read yet |
+| 4 | Collaborative evaluation | Rubrics written ([evals-rubrics.md](../evals-rubrics.md)); the rest planned below |
+| 5 | Automated evaluators: code checks, pass/fail judges, corrected rates | Corrected-rate function built; the rest planned below. It changes three Chapter 4 items (see "What Chapter 5 changes in Chapter 4") |
+| 6 | Multi-turn conversations: session first, then turn, then coherence | Session rule, drill-down fields and the length split built; the rest planned below. It overrules two Chapter 5 choices (see "What Chapter 6 changes in Chapter 5") |
+| 7 | Retrieval: measure the fetch and the answer apart | Planned below; nothing built. It adds two pull requests beside the month of reviewing (see its "Order") |
+| 8 | Tool use | Not read yet |
 
 The whole method on one page, with diagrams, is [evals-playbook.html](evals-playbook.html).
-It covers Chapters 3 to 6 and gains sections as later chapters are read.
+It covers Chapters 3 to 7 and gains a section when Chapter 8 is read.
 
 ## Decisions settled (2026-12-29)
 
@@ -65,7 +66,7 @@ sections below; where a section says otherwise, this table wins.
 | C5-8 | Judge stability: same trace, several runs, count the flips | Code, paid runs | Small | C5-5 |
 | C5-9 | Bias guards: judge from a different model family; padding must not change a verdict | Code | Small | C5-5 |
 | C5-10 | Upkeep: a fixed rhythm for fresh labels, re-scoring, and re-checking after a model change | Process | Small | C5-7 |
-| C5-11 | Metrics over a set of results (hit in top k, share relevant, sameness) | Deferred to Chapter 7 | — | — |
+| C5-11 | Metrics over a set of results (hit in top k, share relevant, sameness) | Now C7-3 | — | — |
 | C6-1 | A written pass/fail rule for a whole conversation | Doc | 30 min | — |
 | C6-2 | Drill-down on every failed multi-turn review: first bad turn, then the kind of failure | Small UI, reading | Small | C6-1 |
 | C6-3 | Isolation: replay a failing turn alone, and replay it from the real conversation up to that point | Code, paid runs | Medium | C6-2 |
@@ -76,6 +77,14 @@ sections below; where a section says otherwise, this table wins.
 | C6-8 | Whole-conversation pass/fail judge. Now the first judge to build | Code, paid runs | Medium | C6-1, C5-4, C5-5 |
 | C6-9 | Simulated users | Not now | — | — |
 | C6-10 | Coherence checks on a turn, only for a defined failure | Code | Small | C6-2 shows a recurring kind |
+| C7-1 | Record every retrieved item on the trace, on both engines, and show it in Review. **Built** | Code | Medium | — |
+| C7-2 | A retrieval test set for memory: made-up corpus, item ids, hard look-alikes, a second user | Code, a few cents | Medium | — |
+| C7-3 | Ranking measures and a retrieval-only run with no chat model | Code | Small | C7-2 |
+| C7-4 | Settle three findings from the code by a failing case, then a fix | Code | Small | C7-3 |
+| C7-5 | Stored unit and cut-offs as settings: a small grid per path | Code | Medium | C7-3 |
+| C7-6 | Faithfulness as a fifth criterion, then its pass/fail judge | Rubric, labels, later paid runs | Medium | C7-1; C5-5 for the judge |
+| C7-7 | The four-way table: retrieval right or wrong against answer right or wrong | Code | Small | C7-3 |
+| C7-8 | Context swapping as a debugging command | Code, paid runs | Small | C7-2 |
 
 ---
 
@@ -1099,3 +1108,291 @@ Merged with the Chapter 5 order; this replaces it.
   in, unrelated facts out" question both land in Chapter 7.
 - "Was each tool call justified by what the user asked" is a turn-level judge the chapter
   names; it waits for Chapter 8 with the five one-off tool modes.
+
+---
+
+## Chapter 7: Evaluating retrieval-augmented generation
+
+Photographed pages 111 to 125, complete.
+
+### What the chapter says
+
+- **Two things to measure, apart.** A system that fetches text and then writes an answer
+  can fail at the fetch or at the writing. One end-to-end score cannot say which, so each
+  half gets its own measurement. Retrieval comes first: if the right text never arrives,
+  no prompt change fixes the answer.
+- **Two stages of retrieval.** A cheap first pass over everything, judged on coverage
+  (is the right item somewhere in the candidates). An optional careful second pass that
+  reorders the candidates, judged on order (is the right item near the top).
+- **A retrieval test set.** Questions, each tied to the stored items that answer it. Best
+  made by hand; expensive. The cheaper route is to have a model read each stored item,
+  pull out one fact and write a question that fact answers, so the right item is known
+  by construction.
+- **Make the generated questions hard.** A question written from one item reuses that
+  item's wording, so any keyword match finds it. Harder: pick a target, find stored items
+  that look like it but do not hold the answer, and write a question only the target
+  answers while borrowing the look-alikes' vocabulary.
+- **Filter the generated questions.** Hand-rate a sample for realism, use those as
+  examples for a model that rates the rest, and drop the weakest. A 1-to-5 scale is fine
+  here because it sorts test data; it does not measure the system.
+- **Four measures.**
+  - *Share relevant in the top k* (precision at k): of the k items returned, how many
+    are right.
+  - *Share found in the top k* (recall at k): of all the right items, how many came back.
+  - *Hit rate at k*: the share of questions with at least one right item in the top k.
+    Often the most practical place to start.
+  - *Mean reciprocal rank*: 1 divided by the position of the first right item, averaged.
+    Good when one fact answers the question.
+  - *Normalised discounted gain at k* (NDCG): for graded relevance (0 to 3). Each item's
+    grade is divided by a discount that grows with its position, and the total is divided
+    by the best possible ordering of the same items. Read it with recall beside it: a
+    perfectly ordered list of weak items still scores high.
+- **Which measure when.** Coverage first: recall or hit rate for the first pass. Order
+  second: reciprocal rank for single-fact questions, NDCG where several items are needed.
+  The choice of k follows the question: 1 or 2 for a lookup, 5 to 10 for a summary.
+- **Position matters to a model too.** A cited experiment hid the answer among 20
+  documents; accuracy was highest with the answer first or last and fell by over 30
+  points in the middle.
+- **The unit that is stored is a setting.** Too small and one idea is split in two; too
+  large and the useful part is diluted. Size and overlap are tuned by trying a small grid
+  and measuring retrieval on the same test set each time. Alternatives: split at natural
+  boundaries, or prefix each piece with its title and headings before indexing.
+- **Then the answer, on two questions.** *Faithful*: does it reflect the retrieved text.
+  It fails three ways: it adds what is not there, it leaves out what is, or it distorts
+  it. *Relevant*: does it answer what was asked. A faithful answer can still miss the
+  question. A model judge given the text and the answer suits faithfulness; relevance can
+  sometimes be a code check.
+- **Context swapping, for debugging.** Replace the retrieved text with unrelated text and
+  ask again. If the answer hardly changes, the model is answering from memory. The usual
+  fix is an instruction: answer from the provided text, and say so when it lacks the
+  answer. It is a debugging tool, not a number to track.
+- **Pitfalls.** End-to-end numbers only. Trusting generated test questions (add 20 to 30
+  real ones before concluding anything). The wrong measure for the question type.
+  Treating the stored unit as fixed. Judging an answer without the text it was built on.
+  Not asking, for each failure, whether retrieval was right and the answer wrong, or the
+  reverse.
+- **Left for Chapter 8.** Where the model itself decides when to retrieve and writes the
+  query, two more questions arise: did it retrieve at the right time, and was the query
+  good.
+
+### Where the app stands (production and code, 2026-12-30)
+
+The app is not one retrieval pipeline. It fetches text in at least seven ways:
+
+| Path | What is searched | How | Returned unit |
+|---|---|---|---|
+| Automatic memory search (state machine) | The user's past messages | Embedding similarity, 25 fetched at a 0.7 floor, 5 or 10 put in the prompt at 300 characters each | A whole message |
+| Other automatic memory lookups | Entities, graph neighbours, earlier statements of intent | Keyword match, 1 to 2 hops, embedding similarity | A node, a message |
+| Recall tools (both engines) | Profile facts and messages | Two embedding searches merged, plus keyword and graph hits | Facts and messages |
+| Web search | The web | 5 results in the engine's order, 3 pages opened, the first 3,500 characters of each | The head of a page |
+| Journal | Journal entries | Date or one literal phrase; entries are also embedded in 1,500-character pieces with no overlap | An entry or a piece |
+| Cookbook search | Uploaded recipes | Weighted word match, 12 fetched, 8 shown | A whole recipe |
+| Internal docs, graph explorer, research | Doc sections, graph nodes, papers and pages | Keyword counts; label scoring; per-source search with required exact quotes | Varies |
+
+There is no reranking stage and no keyword-plus-embedding blend anywhere. The embedding
+model is the same for every path that uses one.
+
+Production counts:
+
+| Fact | Value |
+|---|---|
+| Traced turns | 236 (174 chat, 26 journal, 16 graph, 13 news, 7 recipes) |
+| Turns whose trace records any retrieved item | 40, all chat. None for journal, graph, news or recipes |
+| Tool calls that fetched text | `web_search` 86, `recall_about_topic` 49, `read_webpage` 16, `search_cookbook` 12, `read_journal` 10, `search_internal_docs` 7 |
+| Of the 49 recall-tool calls, recorded as retrievals | 3 |
+| Automatic memory search | 28 lookups, 7 came back empty, 6 items on average |
+| Graph-neighbour lookup | 28 lookups, 19 empty |
+| Reviewed failure modes that are about retrieval | `bad_search_query` 6, `ignored_known_user_facts` 5, `answered_without_lookup` 4 |
+
+So most of what the model is shown from a search is visible only as a clipped tool
+result, with no rank, no score and no item identity.
+
+Read against the chapter:
+
+| The chapter asks for | The app has | Gap |
+|---|---|---|
+| Retrieval measured apart from the answer | `memory_stage` sorts a memory case into not retrieved, retrieved but cut, in the prompt but unused, used | The right idea, for 12 cases. Nothing like it for web, journal or recipes |
+| A test set of questions tied to the right items | `memory_retrieval`: 17 cases, facts named as words to find | Matching is by substring, not by item. The largest seeded memory is about ten facts, so nothing competes |
+| Hard questions with look-alike items | Some cases seed unrelated memories that must stay out of the reply | No look-alike that shares the vocabulary. No field for "this item must not be retrieved" |
+| Coverage and order measures | `score_recall` reports share found in the top 5 and reciprocal rank | A tool result counts as rank 1, which flatters both. No hit rate, no share relevant, no graded measure |
+| Real questions alongside generated ones | None used for retrieval | Real questions are private and cannot go in the repository |
+| The stored unit treated as a setting | Fixed everywhere: whole messages, 1,500-character journal pieces, page heads | Never measured. A page's answer past character 3,500 is never seen |
+| Faithfulness of the answer | Exact-quote and link checks on replies (report only); a groundedness rubric for research on a 1-to-5 scale | No pass/fail faithfulness check for chat answers built on a search |
+| Relevance of the answer | Covered by the session rule | No separate check; probably not needed yet |
+| An instruction to answer from the retrieved text | Present for recipes, graph, research and the loop engine | The state machine's chat prompt has only a soft version |
+| Context swapping | Tool fault injection can empty or fail a tool | Nothing swaps in unrelated text |
+| Retrieval right and answer wrong, or the reverse | `memory_stage` does this for memory | No table of the four combinations per suite |
+
+Found while reading the code, to confirm by measurement before changing:
+
+- The message search asks the index for twice the wanted number across all users and
+  only then keeps the caller's. As other users' messages grow, a user's own matches can
+  be crowded out before the filter.
+- The trace marks the first 5 memory hits as used in the prompt, but 10 are used after
+  the first message of a conversation.
+- One planning step runs the same lookups and records nothing.
+
+### What Chapter 7 changes in earlier chapters
+
+- **C5-11 is now C7-3.** The set measures deferred from Chapter 5 are defined here.
+- **C6-4 was half of a larger gap.** It recorded how much history the model saw. The
+  same is needed for what a search returned.
+- **Three existing criteria are retrieval failures of different kinds.**
+  `ignored_known_user_facts` is either a retrieval miss or an unused hit, and the rubric
+  cannot tell which without the hits on the trace. `bad_search_query` and
+  `answered_without_lookup` are about the model's choice to search and its query, which
+  the chapter leaves to Chapter 8.
+
+### What to do
+
+#### C7-1. Record every retrieval on the trace
+
+- Every path that puts fetched text in front of the model records it the same way, on
+  both engines: what was asked, each item's identity, position and score, and whether it
+  reached the prompt. That covers the recall tools, web passages, journal reads, cookbook
+  search and internal docs, and the planning step that records nothing today.
+- Fix the used-in-prompt flag so it matches what the prompt received.
+- Review shows the items on the turn, in order, with the ones that reached the prompt
+  marked. A reader can then say "it was never fetched" or "it was fetched and ignored".
+
+No model calls. Done when: a new traced turn on each path shows its items in Review, and
+the recall-tool gap (3 of 49) is closed for new turns.
+
+**Built.** `docs/evals.md`, "What was fetched, item by item", says what is recorded and how
+"shown to the model" is decided on each path. The memory lists, the events tools, group
+recall and the graph explorer's lookups are included. Research runs are not: they keep their
+sources and findings in their own tables and are not stored as turns, so Review does not show
+them. Traces stored before this have no rank and, for tool lookups, no record at all.
+
+#### C7-2. A retrieval test set for memory
+
+- A made-up person with a few hundred stored messages, written for the repository, so
+  there is real competition between items. Each question names the item ids that answer
+  it.
+- Three kinds of question: plain (one item, own wording), hard (one item, with seeded
+  look-alikes that share its vocabulary), and several-item (the answer needs two or more).
+- Generated by a model from the made-up corpus, filtered as the chapter describes: a
+  hand-rated sample, a model rating the rest, the weakest dropped. A person reads every
+  question that survives; the set is small enough.
+- A second made-up user's messages in the same index, to test the crowding-out above.
+- 20 to 30 real questions, if the owner agrees, kept only in the production database
+  with the ids of the right items. Never in the repository.
+
+Done when: at least 60 questions, a third of them hard, each with its right item ids.
+
+#### C7-3. Measures and a retrieval-only run
+
+- `evals/ranking.py`: hit rate, share found, share relevant, reciprocal rank, all at k.
+  Graded gain is written and tested but not reported until graded labels exist.
+- A run mode that calls the retriever directly with each question and no chat model. Its
+  only cost is embedding the questions, well under a cent per run.
+- Matching by item id. `score_recall` stops counting a tool result as rank 1.
+- Reported at the k the app really uses: what was fetched (25), and what reached the
+  prompt (5 and 10).
+
+Done when: one command prints the table for the memory set, by question kind, with
+intervals, and the same numbers appear on the Evals tab.
+
+#### C7-4. Settle the three findings by measurement
+
+Each gets a failing case first, then the fix, in one pull request: crowding-out by other
+users' messages, the used-in-prompt flag, the unrecorded planning lookup.
+
+Done when: the cross-user case passes and share found at 25 does not drop as the second
+user's message count grows.
+
+#### C7-5. Treat the stored unit and the cut-offs as settings
+
+A small grid per path, measured with C7-3. No model calls.
+
+| Path | Settings to try |
+|---|---|
+| Memory messages | Score floor (0.6, 0.7, 0.8); how many reach the prompt (5, 10, 15); the 300-character clip |
+| Journal pieces | Size (800, 1,500, 3,000 characters); overlap (none, a quarter); prefixing the date and title |
+| Web pages | Head of the page as now, against picking the passages closest to the question |
+
+The web row needs its own small set first: saved pages with the answer's location known,
+which the frozen-web fixtures in the suites can supply.
+
+Done when: each row has a table of results and either a changed default or a written
+reason to keep the current one.
+
+#### C7-6. A faithfulness check for answers built on a search
+
+- A fifth criterion in `review_rubrics.yaml`, drafted for the owner's ruling as before:
+  does every claim in the reply that depends on the fetched text follow from it. Its
+  rubric names the three ways to fail: added, left out, distorted.
+- Labelled in Review like the other criteria, which C7-1 makes possible by showing the
+  text.
+- Its judge is built in the Chapter 5 format and waits for that step. It receives the
+  fetched text and the reply, nothing else.
+- The existing exact-quote check stays as the cheap code check beside it.
+
+Done when: the criterion has a ruled rubric and labels are accumulating. The judge
+follows the first judge.
+
+#### C7-7. The four-way table
+
+For every suite case that has both a retrieval expectation and an answer check: retrieval
+right or wrong against answer right or wrong, as counts per suite. Retrieval wrong with
+the answer right is the cell to read first: the case or the trace is misleading.
+
+Done when: the run summary prints it for `memory_retrieval` and any suite built in C7-2.
+
+#### C7-8. Context swapping as a debugging command
+
+A runner option that replaces what a search returned with unrelated text from the test
+corpus and compares the two replies. Used by hand on a handful of cases when C7-6 or the
+table points at the model ignoring its text. A few cents per case.
+
+Done when: it has been run once on ten cases for each engine, and the state machine's
+chat prompt either gains the "answer from this, say so when it is missing" instruction or
+has a written reason not to.
+
+### What not to build
+
+- A reranking stage or a keyword-plus-embedding blend, before C7-3 shows whether the
+  problem is coverage or order.
+- Graded relevance labels, until hit rate and share found show an ordering problem that
+  pass/fail relevance cannot describe.
+- A splitting scheme for chat messages. The unit is a message and that is a sound unit.
+- Test questions generated from anyone's real memory.
+- Measures for cookbook search, the graph explorer and internal docs. They are keyword
+  search over small sets with few traced turns; C7-1 makes them visible, which is enough
+  for now.
+- Context swapping as a tracked number.
+
+### Order
+
+Merged into the order from Chapter 6. Steps 1 and 2 are done.
+
+1. Done: the written rules.
+2. Done: review fields, the length split, the corrected-rate function.
+3. A month of reviewing. **Alongside it, two pull requests that need no labels and no
+   paid runs:** C7-1 first, so the month's traces carry their retrieved items; then
+   C7-2, C7-3 and C7-4 together.
+4. Gold freeze with the three-way split.
+5. The pass/fail judge format and dev loop, used first for the whole-conversation judge.
+6. Checks on any turn, the `multi_turn` suite, the replays. **C7-7 joins this step.**
+7. Perturbation variants; multi-session cases. **C7-5 joins this step.**
+8. The second judge. **This is now a choice between `ignored_known_user_facts` and
+   faithfulness (C7-6); pick by label counts at that point.** C7-8 when it is needed.
+9. Monthly upkeep.
+
+### Decisions needed
+
+1. Which path first. Recommended: memory, because a suite and a stage scorer already
+   exist, then web.
+2. Whether 20 to 30 real questions are kept as a private set in the production database.
+3. Pass/fail relevance only for now, or graded labels from the start.
+4. Whether faithfulness becomes a fifth criterion now (labels start accumulating) or
+   waits for the first judge.
+5. Whether the crowding-out finding is fixed as soon as a case shows it, or held for the
+   grid in C7-5.
+
+### Carried into Chapter 8
+
+- Did the model retrieve at the right time, and was its query good. `bad_search_query`
+  and `answered_without_lookup` are these two questions, already labelled.
+- On the loop engine the model drives every retrieval, so Chapter 8's view applies to
+  most of the paths above.

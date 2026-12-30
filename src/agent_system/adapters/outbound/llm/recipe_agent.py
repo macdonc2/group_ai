@@ -49,6 +49,7 @@ from agent_system.adapters.outbound.prompts.recipes import (
 from agent_system.adapters.outbound.prompts.recipes import (
     RING_RULES as _RING_RULES,
 )
+from agent_system.adapters.outbound.telemetry import retrieval_hits
 from agent_system.domain.recipes.models import (
     Category,
     Ingredient,
@@ -288,7 +289,8 @@ async def search_cookbook(ctx: RunContext[RecipeDeps], query: str = "", ingredie
     if not usable:
         why = "No cookbook recipes match." if not found else \
             "Cookbook recipes matched, but every one contains an avoided ingredient or was already pitched."
-        return await chat._record(ctx, "search_cookbook", args, True, why + " Try other words, or fewer of them.", started)
+        return await chat._record(ctx, "search_cookbook", args, True, why + " Try other words, or fewer of them.", started,
+                                  fetched=(" ".join(str(x) for x in (query, ", ".join(ingredients or []), category) if x), []))
     on_hand = [(phrase, tokens(phrase)) for phrase in [*request.have, *(ingredients or [])]]
     lines = []
     for library_id, recipe in usable[:_SHOWN]:
@@ -296,7 +298,9 @@ async def search_cookbook(ctx: RunContext[RecipeDeps], query: str = "", ingredie
         used = list(dict.fromkeys(p for p, toks in on_hand if toks and all(t in names for t in toks)))
         lines.append(_summary(_remember(ctx, "C", recipe, library_id), recipe, used))
     text = f"{len(lines)} cookbook recipes (best match first)\n" + "\n".join(lines)
-    return await chat._record(ctx, "search_cookbook", args, True, chat._clip(text), started)
+    asked = " ".join(str(x) for x in (query, ", ".join(ingredients or []), category) if x)
+    return await chat._record(ctx, "search_cookbook", args, True, chat._clip(text), started,
+                              fetched=(asked, retrieval_hits.recipe_hits(usable, _SHOWN)))
 
 
 @recipe_agent.tool
@@ -320,10 +324,12 @@ async def search_web(ctx: RunContext[RecipeDeps], query: str) -> str:
     ctx.deps.untrusted_seen = True
     usable = [r for r in found if avoided_in(r, ctx.deps.request.avoid) is None]
     if not usable:
-        return await chat._record(ctx, "search_web", args, True, "No usable web recipes were found.", started)
+        return await chat._record(ctx, "search_web", args, True, "No usable web recipes were found.", started,
+                                  fetched=(query, []))
     lines = [_summary(_remember(ctx, "W", recipe), recipe) + f"\n    from: {recipe.source_label}" for recipe in usable]
     text = chat._untrusted("web", chat._clip(f"{len(lines)} web recipes\n" + "\n".join(lines)))
-    return await chat._record(ctx, "search_web", args, True, text, started)
+    return await chat._record(ctx, "search_web", args, True, text, started, fetched=(
+        query, retrieval_hits.recipe_hits([(getattr(r, "source_label", None), r) for r in usable], len(usable))))
 
 
 TOOL_NAMES = ("search_cookbook", "search_web")

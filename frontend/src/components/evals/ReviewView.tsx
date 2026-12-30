@@ -202,23 +202,42 @@ function TurnCard({ turn, index, numbered, checks, isFirstBad, onMarkBad }: {
       {retrievals.length > 0 && (
         <Block title="Looked up">
           <div className="space-y-1">
-            {retrievals.map((r, i) => (
-              <details key={i} className="rounded border border-slate-200 dark:border-slate-700">
-                <summary className="cursor-pointer px-2 py-1.5 text-xs flex items-center gap-2">
-                  <span className="font-mono font-medium">{r.source}</span>
-                  <span className="text-slate-500 truncate">{r.query}</span>
-                  <span className="ml-auto text-slate-400 shrink-0">{r.hits.length} found</span>
-                </summary>
-                <ul className="text-[11px] leading-4 p-2 space-y-1 max-h-64 overflow-auto">
-                  {r.hits.length === 0 && <li className="text-slate-400">Nothing found.</li>}
-                  {r.hits.map((hit, j) => (
-                    <li key={j} className={cn('whitespace-pre-wrap break-words', hit.used_in_prompt === false && 'text-slate-400')}>
-                      {hit.content ?? JSON.stringify(hit)}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
+            {retrievals.map((r, i) => {
+              const total = r.total ?? r.hits.length;
+              const flagged = r.hits.some((hit) => hit.used_in_prompt !== undefined);
+              const shown = r.hits.filter((hit) => hit.used_in_prompt === true).length;
+              return (
+                <details key={i} className="rounded border border-slate-200 dark:border-slate-700">
+                  <summary className="cursor-pointer px-2 py-1.5 text-xs flex items-center gap-2">
+                    <span className="font-mono font-medium">{r.source}</span>
+                    <span className="text-slate-500 truncate">{r.query}</span>
+                    <span className={cn('ml-auto shrink-0', total === 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-400')}>
+                      {total === 0 ? 'nothing found' : flagged ? `${total} found · ${shown} shown to the model` : `${total} found`}
+                    </span>
+                  </summary>
+                  <ol className="text-[11px] leading-4 p-2 space-y-1.5 max-h-72 overflow-auto">
+                    {r.hits.length === 0 && <li className="text-slate-400">Nothing found.</li>}
+                    {r.hits.map((hit, j) => (
+                      <li key={j} className={cn('flex gap-2', hit.used_in_prompt === false && 'text-slate-400')}>
+                        <span className="w-5 shrink-0 text-right tabular-nums text-slate-400">{hit.rank ?? j + 1}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500">
+                            {hit.used_in_prompt === true && <span className="font-semibold text-emerald-700 dark:text-emerald-400">shown to the model</span>}
+                            {hit.used_in_prompt === false && <span className="font-semibold">not shown</span>}
+                            {hit.type && <span>{hit.type}</span>}
+                            {typeof hit.score === 'number' && <span className="tabular-nums">score {hit.score.toFixed(2)}</span>}
+                            {hit.truncated && <span>cut for length</span>}
+                            {(hit.name || hit.url) && <span className="truncate" title={hit.url}>{hit.name || hit.url}</span>}
+                          </span>
+                          <span className="block whitespace-pre-wrap break-words">{hit.content ?? JSON.stringify(hit)}</span>
+                        </span>
+                      </li>
+                    ))}
+                    {total > r.hits.length && <li className="text-slate-400">{total - r.hits.length} more not kept on the trace.</li>}
+                  </ol>
+                </details>
+              );
+            })}
           </div>
         </Block>
       )}

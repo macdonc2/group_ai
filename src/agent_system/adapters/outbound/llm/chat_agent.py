@@ -57,6 +57,7 @@ from agent_system.adapters.outbound.llm.personas import persona_suffix
 from agent_system.adapters.outbound.llm.unread_pages import failure_reason, with_unread_pages
 from agent_system.adapters.outbound.prompts.loop import CHAT as INSTRUCTIONS
 from agent_system.adapters.outbound.prompts.loop import HOME_AREA
+from agent_system.adapters.outbound.telemetry import retrieval_hits
 from agent_system.adapters.outbound.telemetry import steps as loop_steps
 
 logger = logging.getLogger(__name__)
@@ -302,8 +303,16 @@ async def _close_open_steps(deps: ChatDeps, stopped: str) -> None:
                                      "duration_ms": round(deps.now_ms() - step["t_ms"], 1)})
 
 
+def _asked(args: dict[str, Any]) -> str:
+    """A tool's arguments as the one line a retrieval record keeps for "what was asked"."""
+    return " ".join(f"{k}={v}" for k, v in args.items() if v not in (None, [], ""))
+
+
 async def _record(ctx: RunContext[ChatDeps], tool: str, args: dict[str, Any], ok: bool, result: str,
-                  started: float) -> str:
+                  started: float, *, fetched: tuple[str, list[dict[str, Any]]] | None = None) -> str:
+    """Record a finished tool call. `fetched` is `(what was asked, items)` for a tool that
+    looked something up: the items go on the trace as a retrieval, in order, each saying
+    whether the model was shown it. An empty list is a lookup that found nothing."""
     duration_ms = round((time.perf_counter() - started) * 1000, 1)
     shown = {k: v for k, v in args.items() if v not in (None, [], "")}
     ctx.deps.steps.append({"tool": tool, "args": shown, "ok": ok,
@@ -311,6 +320,8 @@ async def _record(ctx: RunContext[ChatDeps], tool: str, args: dict[str, Any], ok
     _bundle(ctx).note_shown(result)
     if ctx.deps.trace is not None:
         ctx.deps.trace.add_tool_call(tool, shown, result, ok, duration_ms)
+        if fetched is not None:
+            ctx.deps.trace.add_retrieval(f"tool:{tool}", fetched[0], fetched[1])
     if ctx.deps.emit is not None:
         await ctx.deps.emit("tool_result", "ChatLoop", f"Tool completed: {tool}",
                             {"tool_name": tool, "result_preview": result[:200]})
@@ -387,10 +398,12 @@ async def web_search(ctx: RunContext[ChatDeps], query: str) -> str:
     result = await _call(ctx, "web_search", query=query, num_results=5)
     ok, text = _text(result)
     ctx.deps.untrusted_seen = True
+    fetched = None
     if ok and isinstance(result.data, list):
         # results become validated passages; only the bundle writes them into the prompt
         bundle = _bundle(ctx)
         passages = bundle.add_web_results(result.data)
+        fetched = (query, retrieval_hits.web_result_hits(result.data, passages))
         shown = bundle.render_web_results(passages, empty=text or "No results found.")
         by_url = {str(item.get("url") or "").strip(): item for item in result.data if isinstance(item, dict)}
         shown += await _offer_images(ctx, [  # only pages the model was just shown
@@ -398,7 +411,7 @@ async def web_search(ctx: RunContext[ChatDeps], query: str) -> str:
             for p in passages])
     else:
         shown = _untrusted("web", _clip(text, hint="use read_webpage on one result for more"))
-    return await _record(ctx, "web_search", {"query": query}, ok, shown, started)
+    return await _record(ctx, "web_search", {"query": query}, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -414,9 +427,11 @@ async def read_webpage(ctx: RunContext[ChatDeps], url: str) -> str:
     ok, text = _text(result)
     ctx.deps.untrusted_seen = True
     data = getattr(result, "data", None)
+    fetched = None
     if ok and isinstance(data, dict):
         bundle = _bundle(ctx)
         passage = bundle.add_web_page(data.get("url") or url, data.get("text"), data.get("status"))
+        fetched = (url, retrieval_hits.web_page_hits(data.get("url") or url, passage))
         shown = bundle.render_web_page(passage, failure=text)
         if passage is not None:
             shown += await _offer_images(ctx, [{"url": passage.source_ref, "title": "", "ref": passage.id,
@@ -424,7 +439,7 @@ async def read_webpage(ctx: RunContext[ChatDeps], url: str) -> str:
     else:
         shown = _untrusted("web", _clip(text, MAX_PAGE_CHARS, "the page is longer than shown"))
         ctx.deps.unread_pages.append((url, failure_reason(text)))  # the turn says so under the reply
-    return await _record(ctx, "read_webpage", {"url": url}, ok, shown, started)
+    return await _record(ctx, "read_webpage", {"url": url}, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -436,10 +451,11 @@ async def recall_about_topic(ctx: RunContext[ChatDeps], topic: str) -> str:
         topic: A name or short topic: a person's or pet's name, "wife", "sourdough". No pronouns.
     """
     started = time.perf_counter()
-    ok, text = _text(await _call(ctx, "recall_about_topic", topic=topic, embedding_port=ctx.deps.embedding_port,
-                                 **_kg(ctx)))
-    return await _record(ctx, "recall_about_topic", {"topic": topic}, ok,
-                         _clip(text, hint="ask about a narrower topic"), started)
+    result = await _call(ctx, "recall_about_topic", topic=topic, embedding_port=ctx.deps.embedding_port, **_kg(ctx))
+    ok, text = _text(result)
+    shown = _clip(text, hint="ask about a narrower topic")
+    fetched = (topic, retrieval_hits.recall_hits(getattr(result, "data", None), shown)) if ok else None
+    return await _record(ctx, "recall_about_topic", {"topic": topic}, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -457,9 +473,13 @@ async def list_entities(ctx: RunContext[ChatDeps], kind: Literal["people", "pets
     key, arg = {"people": ("list_people", "relationship_type"), "pets": ("list_pets", "species"),
                 "places": ("list_places", "location_type"), "preferences": ("list_preferences", "category")}[kind]
     extra = {arg: filter.strip().lower()} if filter and filter.strip() else {}
-    ok, text = _text(await _call(ctx, key, **_kg(ctx), **extra))
-    return await _record(ctx, "list_entities", {"kind": kind, "filter": filter}, ok,
-                         _clip(text, hint="add a filter"), started)
+    result = await _call(ctx, key, **_kg(ctx), **extra)
+    ok, text = _text(result)
+    shown = _clip(text, hint="add a filter")
+    item = {"people": "person", "pets": "pet", "places": "place", "preferences": "preference"}[kind]
+    fetched = (" ".join(x for x in (kind, filter) if x),
+               retrieval_hits.record_hits(getattr(result, "data", None), shown, item)) if ok else None
+    return await _record(ctx, "list_entities", {"kind": kind, "filter": filter}, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -495,11 +515,13 @@ async def get_upcoming_events(
     started = time.perf_counter()
     args = {"timeframe": timeframe, "search": search, "when": when, "date": date}
     async with _session(ctx.deps) as session:
-        ok, text = _text(await _call(ctx, "get_upcoming_events", user_id=ctx.deps.user_id, timeframe=timeframe,
-                                     search_query=search, temporal_filter=when, specific_date=date,
-                                     session=session, google_calendar=ctx.deps.google_calendar))
-    return await _record(ctx, "get_upcoming_events", args, ok,
-                         _clip(text, hint="add a search keyword or a shorter timeframe"), started)
+        result = await _call(ctx, "get_upcoming_events", user_id=ctx.deps.user_id, timeframe=timeframe,
+                             search_query=search, temporal_filter=when, specific_date=date,
+                             session=session, google_calendar=ctx.deps.google_calendar)
+    ok, text = _text(result)
+    shown = _clip(text, hint="add a search keyword or a shorter timeframe")
+    fetched = (_asked(args), retrieval_hits.record_hits(getattr(result, "data", None), shown, "calendar_event")) if ok else None
+    return await _record(ctx, "get_upcoming_events", args, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -521,9 +543,12 @@ async def get_houston_events(ctx: RunContext[ChatDeps], query: str | None = None
     whole result grouped as it is given, not only the first few, and keep each event's note.
     """
     started = time.perf_counter()
-    ok, text = _text(await _call(ctx, "get_houston_events", query=query, category=category, when=when, limit=40))
-    return await _record(ctx, "get_houston_events", {"query": query, "category": category, "when": when}, ok,
-                         _clip(text, limit=_EVENTS_CHARS, hint="add a query, a category or a narrower `when`"), started)
+    result = await _call(ctx, "get_houston_events", query=query, category=category, when=when, limit=40)
+    ok, text = _text(result)
+    args = {"query": query, "category": category, "when": when}
+    shown = _clip(text, limit=_EVENTS_CHARS, hint="add a query, a category or a narrower `when`")
+    fetched = (_asked(args), retrieval_hits.record_hits(getattr(result, "data", None), shown, "event")) if ok else None
+    return await _record(ctx, "get_houston_events", args, ok, shown, started, fetched=fetched)
 
 
 class CalendarEvent(BaseModel):
@@ -576,8 +601,9 @@ async def search_internal_docs(ctx: RunContext[ChatDeps], query: str) -> str:
     ok, text = _text(result)
     if ok and isinstance(result.data, list) and result.data:
         text = "\n\n".join(f"## {s.get('title', '')}\n{s.get('content', '')}" for s in result.data[:3])
+    fetched = (query, retrieval_hits.doc_hits(getattr(result, "data", None), shown=3)) if ok else None
     return await _record(ctx, "search_internal_docs", {"query": query}, ok,
-                         _clip(text, hint="search for a narrower term"), started)
+                         _clip(text, hint="search for a narrower term"), started, fetched=fetched)
 
 
 @chat_agent.tool
