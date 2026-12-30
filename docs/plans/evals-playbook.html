@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation playbook for LLM agents</title>
+<meta name="claude:search" content="A step-by-step instruction set for evaluating an LLM agent, from reading traces to a corrected failure rate with a confidence interval. Seven numbered phases, each with explicit activities, exit criteria and a process-flow diagram, plus a table of the numbers to remember. Also called an evals runbook or evaluation methodology cheat sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column of numbered phase sections; figures break out wider than the text. */
+:root {
+  --bg: #f3f5f7; --panel: #ffffff; --ink: #17212b; --ink-2: #55636f; --line: #c6d0d9;
+  --accent: #0a6a94; --accent-soft: #dbebf3;
+  --display: "IBM Plex Sans Condensed", "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151b; --panel: #172029; --ink: #e5ecf2; --ink-2: #9aa8b5; --line: #34424f;
+    --accent: #62bbdd; --accent-soft: #14323f; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151b; --panel: #172029; --ink: #e5ecf2; --ink-2: #9aa8b5; --line: #34424f;
+  --accent: #62bbdd; --accent-soft: #14323f; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 16px/1.6 var(--body); }
+main { max-width: 1000px; margin: 0 auto; padding: 40px 20px 80px; }
+.col { max-width: 700px; }
+h1 { font: 600 2.3rem/1.1 var(--display); margin: 0 0 12px; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font: 600 1.55rem/1.2 var(--display); margin: 0 0 6px; text-wrap: balance; }
+h3 { font: 600 0.8rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); margin: 22px 0 6px; }
+p { margin: 0 0 12px; }
+.lede { font-size: 1.08rem; color: var(--ink-2); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+nav ol { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+nav a { display: block; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+  text-decoration: none; color: var(--ink); font-size: 0.9rem; }
+nav a:hover { border-color: var(--accent); color: var(--accent); }
+section { margin-top: 56px; padding-top: 24px; border-top: 2px solid var(--ink); }
+.phase { font: 500 0.8rem var(--mono); color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; }
+.goal { font-size: 1.05rem; }
+ol.do { margin: 0; padding-left: 1.4em; }
+ol.do > li { margin-bottom: 9px; padding-left: 4px; }
+ol.do > li::marker { font: 500 0.9rem var(--mono); color: var(--accent); }
+ul { margin: 0 0 12px; padding-left: 1.2em; }
+ul li { margin-bottom: 5px; }
+.done, .avoid { border-left: 3px solid var(--accent); background: var(--panel); padding: 12px 16px; margin: 16px 0 0; border-radius: 0 6px 6px 0; }
+.avoid { border-left-color: var(--ink-2); }
+.done p:last-child, .avoid ul:last-child { margin-bottom: 0; }
+.tag { font: 500 0.75rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); display: block; margin-bottom: 4px; }
+figure { margin: 24px 0 8px; }
+.fig { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-x: auto; }
+.fig svg { display: block; width: 100%; min-width: 760px; height: auto; font-family: var(--body); }
+figcaption { font-size: 0.88rem; color: var(--ink-2); margin-top: 8px; max-width: 700px; }
+svg .box { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .hot { fill: var(--accent-soft); stroke: var(--accent); }
+svg .ask { stroke: var(--ink-2); stroke-width: 1.6; }
+svg .dash { stroke-dasharray: 5 4; }
+svg .ar { fill: none; stroke: var(--ink-2); stroke-width: 1.4; }
+svg .thin { stroke-dasharray: 2 3; }
+svg .dashl { stroke-dasharray: 5 4; }
+svg .ah { fill: var(--ink-2); }
+svg .band { stroke: var(--ink); stroke-width: 2; }
+svg .t { fill: var(--ink); font-size: 13px; font-weight: 600; }
+svg .s { fill: var(--ink-2); font-size: 11.5px; }
+svg .l { fill: var(--ink-2); font-size: 11.5px; font-style: italic; }
+svg .k { fill: var(--ink); font: 500 11px var(--mono); letter-spacing: 0.12em; }
+.tw { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; background: var(--panel); }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 500 0.75rem var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); border-bottom: 2px solid var(--ink); }
+td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+pre, code { font-family: var(--mono); font-size: 0.9em; }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; margin: 12px 0; line-height: 1.5; }
+.note { color: var(--ink-2); font-size: 0.92rem; }
+.who th { width: 5.5em; border-bottom: 1px solid var(--line); color: var(--accent); vertical-align: top; }
+.ex { border: 1px solid var(--line); background: var(--panel); padding: 12px 16px; margin: 16px 0 0; border-radius: 6px; }
+.ex p:last-child, .ex ul:last-child, .ex pre:last-child { margin-bottom: 0; }
+.ex pre { background: var(--bg); }
+.wide table { min-width: 860px; }
+svg .off { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }
+</style>
+</head>
+<body>
+<main>
+<header class="col">
+  <p class="phase">Runbook</p>
+  <h1>Evaluation playbook for LLM agents</h1>
+  <p class="lede">What to do, in what order, to get from "it seems to work" to a failure rate you can defend. Seven phases, then the extra steps for multi-turn conversations. Each phase lists its activities, when it is finished, and what to avoid.</p>
+  <p class="note">Covers error analysis, labelling, automated evaluators, corrected rates and multi-turn conversations. Retrieval and tool use get their own sections when those chapters are read.</p>
+  <nav aria-label="Sections">
+    <ol>
+      <li><a href="#loop">The loop</a></li>
+      <li><a href="#p1">1–2 Read and name</a></li>
+      <li><a href="#p3">3 Settle labels</a></li>
+      <li><a href="#p4">4 Sort by cause</a></li>
+      <li><a href="#p5">5 Build evaluators</a></li>
+      <li><a href="#p6">6 Validate and estimate</a></li>
+      <li><a href="#p7">7 Fix and re-run</a></li>
+      <li><a href="#multi">Multi-turn</a></li>
+      <li><a href="#upkeep">Upkeep</a></li>
+      <li><a href="#numbers">Numbers</a></li>
+    </ol>
+  </nav>
+</header>
+
+<section id="loop">
+  <div class="col">
+    <p class="phase">Overview</p>
+    <h2>The loop</h2>
+    <p class="goal">Three stages repeat: analyze what goes wrong, measure how often, improve, then analyze again. The two shaded phases are where teams most often cut corners, and where a wrong number comes from.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 330" role="img" aria-label="Seven phases in a loop: read traces, name failures, settle labels, sort by cause, build evaluators, validate and estimate, fix and re-run, then back to reading traces."><defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><line class="band" x1="12" y1="40" x2="404" y2="40"/><text class="k" x="208.0" y="30" text-anchor="middle">ANALYZE</text><line class="band" x1="420" y1="40" x2="812" y2="40"/><text class="k" x="616.0" y="30" text-anchor="middle">MEASURE</text><line class="band" x1="828" y1="40" x2="948" y2="40"/><text class="k" x="888.0" y="30" text-anchor="middle">IMPROVE</text><rect class="box" x="12" y="64" width="120" height="92" rx="8"/><text class="t" x="72.0" y="100" text-anchor="middle">1 Read traces</text><text class="s" x="72.0" y="117" text-anchor="middle">Notes on about</text><text class="s" x="72.0" y="132" text-anchor="middle">100 real traces</text><polyline class="ar" points="132,110 146,110" marker-end="url(#a1)"/><rect class="box" x="148" y="64" width="120" height="92" rx="8"/><text class="t" x="208.0" y="100" text-anchor="middle">2 Name failures</text><text class="s" x="208.0" y="117" text-anchor="middle">Group the notes,</text><text class="s" x="208.0" y="132" text-anchor="middle">count each group</text><polyline class="ar" points="268,110 282,110" marker-end="url(#a1)"/><rect class="box hot" x="284" y="64" width="120" height="92" rx="8"/><text class="t" x="344.0" y="100" text-anchor="middle">3 Settle labels</text><text class="s" x="344.0" y="117" text-anchor="middle">A rubric per</text><text class="s" x="344.0" y="132" text-anchor="middle">failure; gold set</text><polyline class="ar" points="404,110 418,110" marker-end="url(#a1)"/><rect class="box" x="420" y="64" width="120" height="92" rx="8"/><text class="t" x="480.0" y="100" text-anchor="middle">4 Sort by cause</text><text class="s" x="480.0" y="117" text-anchor="middle">Fix prompts and</text><text class="s" x="480.0" y="132" text-anchor="middle">tools first</text><polyline class="ar" points="540,110 554,110" marker-end="url(#a1)"/><rect class="box" x="556" y="64" width="120" height="92" rx="8"/><text class="t" x="616.0" y="100" text-anchor="middle">5 Build evaluators</text><text class="s" x="616.0" y="117" text-anchor="middle">A code check or</text><text class="s" x="616.0" y="132" text-anchor="middle">a pass/fail judge</text><polyline class="ar" points="676,110 690,110" marker-end="url(#a1)"/><rect class="box hot" x="692" y="64" width="120" height="92" rx="8"/><text class="t" x="752.0" y="100" text-anchor="middle">6 Validate</text><text class="s" x="752.0" y="117" text-anchor="middle">Two rates, then</text><text class="s" x="752.0" y="132" text-anchor="middle">a corrected rate</text><polyline class="ar" points="812,110 826,110" marker-end="url(#a1)"/><rect class="box" x="828" y="64" width="120" height="92" rx="8"/><text class="t" x="888.0" y="100" text-anchor="middle">7 Fix and re-run</text><text class="s" x="888.0" y="117" text-anchor="middle">Change one thing,</text><text class="s" x="888.0" y="132" text-anchor="middle">compare runs</text><polyline class="ar" points="888.0,156 888.0,200 72.0,200 72.0,158" marker-end="url(#a1)"/><text class="l" x="480" y="218" text-anchor="middle">ship the fix, then read fresh traces: new failures appear once old ones are gone</text><rect class="box dash" x="284" y="250" width="528" height="56" rx="8"/><text class="t" x="548.0" y="276" text-anchor="middle">Upkeep, on a fixed rhythm</text><text class="s" x="548.0" y="292" text-anchor="middle">Label a handful of fresh traces, re-score every evaluator, re-tune any whose interval has widened</text><polyline class="ar thin" points="752.0,250 752.0,202" marker-end="url(#a1)"/><polyline class="ar thin" points="344.0,250 344.0,202" marker-end="url(#a1)"/></svg></div>
+    <figcaption>The whole method. Phases 1 to 3 need a person reading. Phases 4 to 6 turn that reading into something that runs unattended. Phase 7 changes the agent, and the loop starts over on new traces.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Who does the work</h3>
+    <p>Three kinds of worker appear in every phase, and most confusion comes from mixing them up.</p>
+    <ul>
+      <li><strong>A person</strong> makes every judgment that defines what good means: reading traces, naming failures, writing rubrics, labelling, deciding causes, and deciding whether a number is good enough.</li>
+      <li><strong>Code</strong> does everything mechanical: sampling, counting, rule checks, splitting, statistics, replays.</li>
+      <li><strong>An LLM</strong> shows up in three separate roles. The <em>agent</em> is the thing being tested. The <em>judge</em> applies one written criterion to one trace and returns pass or fail. It does not exist until phase 5 and is not trusted until phase 6. An <em>assistant</em> may help a person with clerical work, such as proposing groups from notes the person wrote.</li>
+    </ul>
+    <p>A judge never decides what the criterion is, never writes labels, and never chooses its own examples. It copies a person's judgment at volume, and phase 6 measures how well it copies.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 238" role="img" aria-label="A grid of three workers by seven phases. A person and code work in every phase. The LLM judge works only in phases 5, 6 and 7."><defs><marker id="a9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><text class="t" x="163.0" y="26" text-anchor="middle">1 Read</text><text class="t" x="285.0" y="26" text-anchor="middle">2 Name</text><text class="t" x="407.0" y="26" text-anchor="middle">3 Labels</text><text class="t" x="529.0" y="26" text-anchor="middle">4 Cause</text><text class="t" x="651.0" y="26" text-anchor="middle">5 Build</text><text class="t" x="773.0" y="26" text-anchor="middle">6 Validate</text><text class="t" x="895.0" y="26" text-anchor="middle">7 Fix</text><text class="t" x="12" y="73" text-anchor="start">Person</text><rect class="box" x="104" y="40" width="118" height="56" rx="6"/><text class="s" x="163.0" y="65" text-anchor="middle">Reads every trace,</text><text class="s" x="163.0" y="80" text-anchor="middle">writes the notes</text><rect class="box" x="226" y="40" width="118" height="56" rx="6"/><text class="s" x="285.0" y="65" text-anchor="middle">Names and defines</text><text class="s" x="285.0" y="80" text-anchor="middle">the groups</text><rect class="box" x="348" y="40" width="118" height="56" rx="6"/><text class="s" x="407.0" y="65" text-anchor="middle">Writes rubrics,</text><text class="s" x="407.0" y="80" text-anchor="middle">labels the gold set</text><rect class="box" x="470" y="40" width="118" height="56" rx="6"/><text class="s" x="529.0" y="65" text-anchor="middle">Reads the prompt,</text><text class="s" x="529.0" y="80" text-anchor="middle">rules on the cause</text><rect class="box" x="592" y="40" width="118" height="56" rx="6"/><text class="s" x="651.0" y="65" text-anchor="middle">Writes checks and</text><text class="s" x="651.0" y="80" text-anchor="middle">the judge prompt</text><rect class="box" x="714" y="40" width="118" height="56" rx="6"/><text class="s" x="773.0" y="65" text-anchor="middle">Reads the misses,</text><text class="s" x="773.0" y="80" text-anchor="middle">edits, sets the bar</text><rect class="box" x="836" y="40" width="118" height="56" rx="6"/><text class="s" x="895.0" y="65" text-anchor="middle">Picks the fix,</text><text class="s" x="895.0" y="80" text-anchor="middle">reads new traces</text><text class="t" x="12" y="137" text-anchor="start">Code</text><rect class="box" x="104" y="104" width="118" height="56" rx="6"/><text class="s" x="163.0" y="129" text-anchor="middle">Samples and</text><text class="s" x="163.0" y="144" text-anchor="middle">shows traces</text><rect class="box" x="226" y="104" width="118" height="56" rx="6"/><text class="s" x="285.0" y="129" text-anchor="middle">Counts traces</text><text class="s" x="285.0" y="144" text-anchor="middle">per failure</text><rect class="box" x="348" y="104" width="118" height="56" rx="6"/><text class="s" x="407.0" y="129" text-anchor="middle">Computes kappa,</text><text class="s" x="407.0" y="144" text-anchor="middle">keeps versions</text><rect class="box" x="470" y="104" width="118" height="56" rx="6"/><text class="s" x="529.0" y="129" text-anchor="middle">Replays traces</text><text class="s" x="529.0" y="144" text-anchor="middle">after each fix</text><rect class="box" x="592" y="104" width="118" height="56" rx="6"/><text class="s" x="651.0" y="129" text-anchor="middle">Runs rule checks,</text><text class="s" x="651.0" y="144" text-anchor="middle">splits the labels</text><rect class="box" x="714" y="104" width="118" height="56" rx="6"/><text class="s" x="773.0" y="129" text-anchor="middle">Rates, correction,</text><text class="s" x="773.0" y="144" text-anchor="middle">bootstrap</text><rect class="box" x="836" y="104" width="118" height="56" rx="6"/><text class="s" x="895.0" y="129" text-anchor="middle">Before and after,</text><text class="s" x="895.0" y="144" text-anchor="middle">same cases</text><text class="t" x="12" y="201" text-anchor="start">LLM</text><rect class="off" x="104" y="168" width="118" height="56" rx="6"/><text class="s" x="163.0" y="200" text-anchor="middle">No role</text><rect class="box" x="226" y="168" width="118" height="56" rx="6"/><text class="s" x="285.0" y="193" text-anchor="middle">May suggest groups</text><text class="s" x="285.0" y="208" text-anchor="middle">from your notes</text><rect class="off" x="348" y="168" width="118" height="56" rx="6"/><text class="s" x="407.0" y="200" text-anchor="middle">No role</text><rect class="off" x="470" y="168" width="118" height="56" rx="6"/><text class="s" x="529.0" y="200" text-anchor="middle">No judge yet</text><rect class="box hot" x="592" y="168" width="118" height="56" rx="6"/><text class="s" x="651.0" y="193" text-anchor="middle">Judge: one verdict</text><text class="s" x="651.0" y="208" text-anchor="middle">per trace</text><rect class="box hot" x="714" y="168" width="118" height="56" rx="6"/><text class="s" x="773.0" y="193" text-anchor="middle">Judge runs on</text><text class="s" x="773.0" y="208" text-anchor="middle">dev, then test</text><rect class="box hot" x="836" y="168" width="118" height="56" rx="6"/><text class="s" x="895.0" y="193" text-anchor="middle">Judge scores</text><text class="s" x="895.0" y="208" text-anchor="middle">both runs</text></svg></div>
+    <figcaption>Who works in each phase. The judge appears only in the last three columns. Everything to its left is a person deciding and code counting.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>The running example</h3>
+    <p>Every example below uses one made-up product: an assistant that books appointments for a clinic. It has two tools, <code>search_slots</code> and <code>book_slot</code>. All numbers in the examples are invented to show the arithmetic.</p>
+    <h3>Rules that hold in every phase</h3>
+    <ul>
+      <li><strong>Pass or fail, not a 1 to 5 score.</strong> A binary label forces a definition. A graded scale hides disagreement inside the middle values.</li>
+      <li><strong>One criterion per verdict.</strong> One failure, one rubric, one evaluator. Never one number for "quality".</li>
+      <li><strong>Read before you build.</strong> Every evaluator comes from failures a person saw in real traces, never from a list of things that might go wrong.</li>
+      <li><strong>No number without its uncertainty.</strong> A rate is reported with an interval and with how many labels stand behind it.</li>
+      <li><strong>Keep the record.</strong> Rubric versions, the reason for each change, labels, prompt versions. Later phases need all of them.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="p1">
+  <div class="col">
+    <p class="phase">Phases 1 and 2 · Analyze</p>
+    <h2>Read traces and name the failures</h2>
+    <p class="goal">Goal: a ranked list of the ways this agent actually fails, in your own words, each with a definition and examples.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 230" role="img" aria-label="Error analysis: sample traces, read each end to end, write one note, group the notes, count and rank, and repeat until new traces stop adding groups."><defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box" x="12" y="30" width="168" height="84" rx="8"/><text class="t" x="96.0" y="62" text-anchor="middle">Sample traces</text><text class="s" x="96.0" y="79" text-anchor="middle">Real ones, spread over</text><text class="s" x="96.0" y="94" text-anchor="middle">features and days</text><polyline class="ar" points="180,72 204,72" marker-end="url(#a2)"/><rect class="box" x="206" y="30" width="168" height="84" rx="8"/><text class="t" x="290.0" y="62" text-anchor="middle">Read end to end</text><text class="s" x="290.0" y="79" text-anchor="middle">Input, every tool call,</text><text class="s" x="290.0" y="94" text-anchor="middle">every result, the reply</text><polyline class="ar" points="374,72 398,72" marker-end="url(#a2)"/><rect class="box" x="400" y="30" width="168" height="84" rx="8"/><text class="t" x="484.0" y="62" text-anchor="middle">Write one note</text><text class="s" x="484.0" y="79" text-anchor="middle">The first thing that</text><text class="s" x="484.0" y="94" text-anchor="middle">went wrong, in your words</text><polyline class="ar" points="568,72 592,72" marker-end="url(#a2)"/><rect class="box" x="594" y="30" width="168" height="84" rx="8"/><text class="t" x="678.0" y="62" text-anchor="middle">Group the notes</text><text class="s" x="678.0" y="79" text-anchor="middle">Similar notes get one</text><text class="s" x="678.0" y="94" text-anchor="middle">name and a definition</text><polyline class="ar" points="762,72 786,72" marker-end="url(#a2)"/><rect class="box" x="788" y="30" width="168" height="84" rx="8"/><text class="t" x="872.0" y="62" text-anchor="middle">Count and rank</text><text class="s" x="872.0" y="79" text-anchor="middle">How many traces show</text><text class="s" x="872.0" y="94" text-anchor="middle">each named failure</text><polyline class="ar" points="872.0,114 872.0,170 96.0,170 96.0,116" marker-end="url(#a2)"/><text class="l" x="480" y="190" text-anchor="middle">keep going until about 20 traces in a row add no new group</text><text class="s" x="480" y="212" text-anchor="middle">Output: a ranked table of named failures, each with a one-line definition and example traces</text></svg></div>
+    <figcaption>Error analysis. The notes come first and the categories come out of them. Starting from a ready-made category list finds only what the list already expected.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Reads every trace. Writes every note and verdict. Names and defines the groups. This is the one phase with no shortcut.</td></tr>
+      <tr><th>Code</th><td>Draws the sample. Shows each trace in a readable form, tool calls included. Counts traces per failure.</td></tr>
+      <tr><th>LLM</th><td>No judge yet. An assistant may propose groups, but only from notes you have already written, and you accept, merge or rename each one. It never reads traces in your place.</td></tr>
+    </tbody></table></div>
+    <h3>Activities</h3>
+    <ol class="do">
+      <li><strong>Collect about 100 traces.</strong> Use real usage where it exists. If there is none, have a few people each run 10 to 15 varied tasks. A trace is the full record: the user's message, retrieved context, every tool call with its arguments and result, and the reply.</li>
+      <li><strong>Read each trace end to end.</strong> Do not skim to the reply. Many failures are a wrong tool argument or an ignored result three steps earlier.</li>
+      <li><strong>Write one free-text note per trace.</strong> Describe the first thing that went wrong, concretely ("searched with a number the user never gave"), not a category ("hallucination"). If nothing went wrong, mark it a pass. If you cannot tell, say so and leave it unjudged.</li>
+      <li><strong>Give a pass or fail verdict</strong> for the trace as a whole.</li>
+      <li><strong>Group the notes.</strong> After 30 to 50 traces, read all the notes together and cluster the similar ones. Give each cluster a short name and a one-sentence definition. Merge and rename freely as you go.</li>
+      <li><strong>Re-label earlier traces</strong> with the settled names, so every failed trace carries one or more named failures.</li>
+      <li><strong>Count.</strong> Traces per failure, ranked. This ranks problems. It is not yet a failure rate (the sample was not random and the labels are not yet checked).</li>
+      <li><strong>Keep reading until it settles:</strong> about 20 traces in a row that add no new group.</li>
+    </ol>
+    <div class="ex"><span class="tag">Example</span>
+      <p>Three notes, as written while reading:</p>
+      <ul>
+        <li>"Booked 9:00. User said not before 10."</li>
+        <li>"Called <code>book_slot</code> straight after the search. Never asked the user."</li>
+        <li>"Proposed a 3 pm slot after the user switched to mornings only."</li>
+      </ul>
+      <p>The first and third become one group. Name: <em>ignored a stated constraint</em>. Definition: the assistant proposes or books a slot that breaks a time limit the user gave. Count: 9 of 100 traces. The second note starts a different group, <em>booked without confirming</em>, with 6.</p></div>
+    <div class="done"><span class="tag">Finished when</span><p>You have a table of named failures with definitions, counts and example traces, and new traces have stopped adding rows.</p></div>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>Letting a model write the notes or the groups before you have read the traces yourself.</li>
+      <li>Quoting the counts as a failure rate.</li>
+      <li>Filing outages and crashes with model behaviour. Tag them separately.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="p3">
+  <div class="col">
+    <p class="phase">Phase 3 · Analyze</p>
+    <h2>Settle what counts as a failure</h2>
+    <p class="goal">Goal: a written rubric per failure that a newcomer could apply cold, and a frozen set of labels (the gold set) that everything after this is measured against.</p>
+    <p>Every later number inherits the noise in these labels. People disagree with each other, and one person disagrees with their own labels from last month. A judge can never be shown to be more accurate than the labels are consistent.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 330" role="img" aria-label="Settling labels: draft a rubric, label independently, measure agreement per criterion, and if agreement is below the bar hold an alignment session, revise the rubric and label new traces; otherwise freeze the rubric and the gold set. A single trusted expert can label directly."><defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box" x="12" y="70" width="164" height="84" rx="8"/><text class="t" x="94.0" y="102" text-anchor="middle">Draft a rubric</text><text class="s" x="94.0" y="119" text-anchor="middle">Definition, pass and fail</text><text class="s" x="94.0" y="134" text-anchor="middle">examples, per criterion</text><rect class="box" x="206" y="70" width="164" height="84" rx="8"/><text class="t" x="288.0" y="102" text-anchor="middle">Label independently</text><text class="s" x="288.0" y="119" text-anchor="middle">20 to 50 shared traces,</text><text class="s" x="288.0" y="134" text-anchor="middle">no discussion</text><rect class="box" x="400" y="70" width="164" height="84" rx="8"/><text class="t" x="482.0" y="102" text-anchor="middle">Measure agreement</text><text class="s" x="482.0" y="119" text-anchor="middle">Cohen&#x27;s kappa, one</text><text class="s" x="482.0" y="134" text-anchor="middle">number per criterion</text><rect class="box ask" x="594" y="70" width="164" height="84" rx="8"/><text class="t" x="676.0" y="102" text-anchor="middle">At or above the bar?</text><text class="s" x="676.0" y="119" text-anchor="middle">0.6 before validating</text><text class="s" x="676.0" y="134" text-anchor="middle">a judge with the labels</text><rect class="box hot" x="788" y="70" width="164" height="84" rx="8"/><text class="t" x="870.0" y="102" text-anchor="middle">Freeze</text><text class="s" x="870.0" y="119" text-anchor="middle">Rubric version, gold</text><text class="s" x="870.0" y="134" text-anchor="middle">labels, decision record</text><polyline class="ar" points="176,112 204,112" marker-end="url(#a3)"/><polyline class="ar" points="370,112 398,112" marker-end="url(#a3)"/><polyline class="ar" points="564,112 592,112" marker-end="url(#a3)"/><polyline class="ar" points="758,112 786,112" marker-end="url(#a3)"/><text class="l" x="773" y="104" text-anchor="middle">yes</text><rect class="box" x="594" y="220" width="164" height="84" rx="8"/><text class="t" x="676.0" y="252" text-anchor="middle">Alignment session</text><text class="s" x="676.0" y="269" text-anchor="middle">Why each reading was</text><text class="s" x="676.0" y="284" text-anchor="middle">possible; 5 min a case</text><rect class="box" x="206" y="220" width="164" height="84" rx="8"/><text class="t" x="288.0" y="252" text-anchor="middle">Revise the rubric</text><text class="s" x="288.0" y="269" text-anchor="middle">Clarify, add example,</text><text class="s" x="288.0" y="284" text-anchor="middle">add rule, split, tiebreak</text><polyline class="ar" points="676.0,154 676.0,218" marker-end="url(#a3)"/><text class="l" x="684.0" y="192" text-anchor="start">no</text><polyline class="ar" points="594,262 372,262" marker-end="url(#a3)"/><polyline class="ar" points="288.0,220 288.0,156" marker-end="url(#a3)"/><text class="l" x="296.0" y="192" text-anchor="start">new traces</text><polyline class="ar dashl" points="94.0,70 94.0,28 870.0,28 870.0,68" marker-end="url(#a3)"/><text class="l" x="480" y="20" text-anchor="middle">one trusted expert: write the rubric, label 100 to 200 traces yourself, skip the agreement loop</text></svg></div>
+    <figcaption>The agreement loop for several annotators, and the shortcut for one trusted expert (dashed). The output of an alignment session is always a change to the rubric, never a ruling on who was right.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Writes the rubric. Labels. Explains each disputed label in the alignment session. Revises the rubric.</td></tr>
+      <tr><th>Code</th><td>Computes kappa per criterion. Lists the disputed traces. Stores every rubric version and which version each label was made under.</td></tr>
+      <tr><th>LLM</th><td>Nothing. No model labels, and no model suggestions on the annotators' screens. Labels shaped by a model cannot later be used to test a model.</td></tr>
+    </tbody></table></div>
+    <h3>First decide who decides</h3>
+    <ul>
+      <li><strong>One trusted expert</strong> is enough when their authority is clear, the criteria sit inside their expertise and the volume is manageable. They write the rubric and label 100 to 200 traces. Agreement need not be measured. Give this person one outside check, such as real user feedback.</li>
+      <li><strong>Several annotators</strong> when the domain is too wide for one person, the criteria are contested, or the process must be shown to be rigorous. Then run the loop below.</li>
+    </ul>
+    <h3>Activities</h3>
+    <ol class="do">
+      <li><strong>Write a rubric for each failure:</strong> a yes/no question a stranger could answer from the trace; what must be true to fail; what must be true to pass, including the near miss that is still acceptable; two pass and two fail examples; decision rules for known tricky cases; a tiebreaker.</li>
+      <li><strong>Pick a shared set of 20 to 50 traces</strong> that deliberately includes borderline ones.</li>
+      <li><strong>Label independently.</strong> No discussion, no shared model suggestions. Label every criterion in one pass.</li>
+      <li><strong>Measure agreement per criterion with Cohen's kappa,</strong> never one number across criteria and never raw percent agreement:
+<pre>kappa = (observed agreement − chance agreement) ÷ (1 − chance agreement)</pre>
+        If 90% of traces pass, two people labelling at random already agree about 82% of the time. Kappa removes that.</li>
+      <li><strong>Compare with the bar.</strong> About 0.5 is enough to keep iterating on the categories. At least 0.6 before the labels validate a judge. 0.7 or more for training data or external reporting. On subjective criteria 0.4 is real progress.</li>
+      <li><strong>Below the bar, hold an alignment session.</strong> A moderator who did not label lists each disputed trace with both labels. For each, in five minutes: what did each person think, which words in the rubric allowed both readings, what change would make the next reader agree.</li>
+      <li><strong>Revise the rubric</strong> in one of five ways: clarify a vague term, add the disputed case as an example, add a decision rule, split a criterion that holds two ideas, or write a tiebreaker. Record the change and the reason.</li>
+      <li><strong>Repeat on new traces</strong> until agreement holds.</li>
+      <li><strong>Freeze.</strong> Store each gold label with the rubric version it was made under.</li>
+      <li><strong>Guard against drift:</strong> set aside 10 to 15 early traces as an anchor set and re-label them from time to time. Disagreement with your earlier self means the criteria have moved.</li>
+    </ol>
+    <div class="ex"><span class="tag">Example</span>
+      <p><strong>Rubric for <em>ignored a stated constraint</em>.</strong></p>
+      <ul>
+        <li>Question: does every slot the assistant proposes or books respect each time limit the user stated?</li>
+        <li>Fail: a slot breaks a stated limit and the assistant does not say so.</li>
+        <li>Pass, including the near miss: the assistant offers a slot outside the limit, says it is outside, and asks.</li>
+        <li>Decision rule: if the user changes a limit, the latest one counts.</li>
+      </ul>
+      <p><strong>Agreement.</strong> Two people label 40 traces. Both pass 30, both fail 6, and they split on 4. Observed agreement is 36 ÷ 40 = 0.90. Each passed 32 of 40, so chance agreement is 0.8 × 0.8 + 0.2 × 0.2 = 0.68. Kappa = (0.90 − 0.68) ÷ (1 − 0.68) = 0.69. That clears 0.6.</p>
+      <p><strong>Alignment.</strong> Three of the four splits were users who gave a reason and no time ("I do the school run"). The rubric gains a rule: a limit implied by a stated reason counts.</p></div>
+    <div class="done"><span class="tag">Finished when</span><p>Each criterion that matters has a versioned rubric, a frozen gold set, and a record of the edge cases and rulings.</p></div>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>Discussing before labelling. The agreement then measures the discussion.</li>
+      <li>Majority voting to settle a label. It fixes one label and teaches the rubric nothing.</li>
+      <li>Two annotators leaning on the same model. That measures the model against itself.</li>
+      <li>Using kappa to check a judge against gold labels. Kappa is for peers. A judge is a classifier and gets the two rates in phase 6.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="p4">
+  <div class="col">
+    <p class="phase">Phase 4 · Measure</p>
+    <h2>Sort each failure by cause</h2>
+    <p class="goal">Goal: decide, for each named failure, whether it needs an evaluator at all, and which kind.</p>
+    <p>A failure where the instruction was vague measures whether the model can guess what you meant. Fix the instruction. Evaluators are for the cases where the instruction was clear and the model still got it wrong.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 500" role="img" aria-label="Decision tree: an unclear instruction is fixed in the prompt, a missing tool is added, an outage goes to alerts, and only a clear instruction the model failed to follow gets an evaluator: a code check if a rule can decide it, otherwise a pass/fail judge."><defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box hot" x="60" y="14" width="400" height="44" rx="8"/><text class="t" x="260.0" y="41" text-anchor="middle">A named failure that keeps recurring</text><polyline class="ar" points="260.0,58 260.0,90" marker-end="url(#a4)"/><rect class="box ask" x="60" y="92" width="400" height="56" rx="8"/><text class="t" x="260.0" y="125" text-anchor="middle">Was the instruction clear and present?</text><polyline class="ar" points="460,120.0 588,120.0" marker-end="url(#a4)"/><text class="l" x="525.0" y="112.0" text-anchor="middle">no</text><rect class="box dash" x="590" y="92" width="330" height="56" rx="8"/><text class="t" x="755.0" y="118" text-anchor="middle">Edit the prompt, then re-check</text><text class="s" x="755.0" y="134" text-anchor="middle">No evaluator: nothing to measure yet</text><polyline class="ar" points="260.0,148 260.0,182" marker-end="url(#a4)"/><text class="l" x="268.0" y="170" text-anchor="start">yes</text><rect class="box ask" x="60" y="184" width="400" height="56" rx="8"/><text class="t" x="260.0" y="217" text-anchor="middle">Was the needed tool there and well described?</text><polyline class="ar" points="460,212.0 588,212.0" marker-end="url(#a4)"/><text class="l" x="525.0" y="204.0" text-anchor="middle">no</text><rect class="box dash" x="590" y="184" width="330" height="56" rx="8"/><text class="t" x="755.0" y="210" text-anchor="middle">Add or fix the tool</text><text class="s" x="755.0" y="226" text-anchor="middle">No evaluator</text><polyline class="ar" points="260.0,240 260.0,274" marker-end="url(#a4)"/><text class="l" x="268.0" y="262" text-anchor="start">yes</text><rect class="box ask" x="60" y="276" width="400" height="56" rx="8"/><text class="t" x="260.0" y="309" text-anchor="middle">Is it the model&#x27;s behaviour at all?</text><polyline class="ar" points="460,304.0 588,304.0" marker-end="url(#a4)"/><text class="l" x="525.0" y="296.0" text-anchor="middle">no</text><rect class="box dash" x="590" y="276" width="330" height="56" rx="8"/><text class="t" x="755.0" y="302" text-anchor="middle">Alert and bug list</text><text class="s" x="755.0" y="318" text-anchor="middle">Outages and crashes are not model failures</text><polyline class="ar" points="260.0,332 260.0,366" marker-end="url(#a4)"/><text class="l" x="268.0" y="354" text-anchor="start">yes</text><rect class="box ask" x="60" y="368" width="400" height="56" rx="8"/><text class="t" x="260.0" y="401" text-anchor="middle">Can a rule decide it from the trace?</text><polyline class="ar" points="460,396.0 588,396.0" marker-end="url(#a4)"/><text class="l" x="525.0" y="388.0" text-anchor="middle">yes</text><rect class="box hot" x="590" y="368" width="330" height="56" rx="8"/><text class="t" x="755.0" y="394" text-anchor="middle">Code check</text><text class="s" x="755.0" y="410" text-anchor="middle">Parse, match, count, run it, compare to a reference</text><polyline class="ar" points="260.0,424 260.0,446" marker-end="url(#a4)"/><text class="l" x="268.0" y="440" text-anchor="start">no</text><rect class="box hot" x="60" y="448" width="400" height="44" rx="8"/><text class="t" x="260.0" y="475" text-anchor="middle">Pass/fail LLM judge, one criterion</text></svg></div>
+    <figcaption>Only the shaded outcomes are evaluators. The dashed ones are fixes that take minutes and make an evaluator unnecessary.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Does all of it. The person who owns the prompt, with the domain expert beside them, reads the prompt and tool descriptions against the failed traces, rules on the cause, makes the fix, and chooses the kind of evaluator.</td></tr>
+      <tr><th>Code</th><td>Replays the failed traces after each fix, several times each, and counts how many still fail.</td></tr>
+      <tr><th>LLM</th><td>No judge works here. This phase decides which failures will get one. The agent is re-run by the replays. Do not ask a model why it failed: its explanation is a guess, and the prompt and the trace are the evidence.</td></tr>
+    </tbody></table></div>
+    
+    <h3>What you need on the table</h3>
+    <ul>
+      <li>Three to five failed traces for the failure, picked to differ from each other.</li>
+      <li>The system prompt and tool descriptions <em>as the model saw them in those traces</em>, not today's versions.</li>
+      <li>The rubric from phase 3.</li>
+    </ul>
+
+    <h3>Activities</h3>
+    <ol class="do">
+      <li><strong>Question 1, the instruction test.</strong> Find the sentence in the prompt that tells the model what to do in this situation. Then ask: would a new colleague, given only this prompt, do the right thing? The cause is <em>unclear instruction</em> if there is no such sentence, if two sentences conflict, or if the sentence is too vague to act on ("be careful when booking").
+        <br><span class="note">Example: for <em>booked without confirming</em>, the prompt says only "Help the user book an appointment." Nothing says to confirm. Unclear instruction.</span></li>
+      <li><strong>Question 2, the tool test.</strong> Write down what the model needed to know or do to get it right. Check that a tool provides it, and that the tool's description says when to use it and what each argument means. If not, the cause is <em>missing tool</em>.
+        <br><span class="note">Example: the assistant offers a day the clinic is closed. <code>search_slots</code> has no holiday data. Second example: it sends "next Tuesday" as a date, and the description says only <code>date: string</code>.</span></li>
+      <li><strong>Question 3, is it the model at all.</strong> Look at the tool results in the trace for errors, timeouts and empty responses caused by an outage. Those traces are <em>not the model</em>. Move them to the bug list and leave them out of every model failure count.
+        <br><span class="note">Example: "no slots available" after <code>search_slots</code> returned an error. The outage is not the model's. What the model said next is a separate failure (it reported an empty calendar when the lookup had failed), and that one goes back through question 1.</span></li>
+      <li><strong>Write the ruling down:</strong> failure name, cause, the evidence (the prompt sentence or its absence, the trace ids), the action, and who owns it.</li>
+      <li><strong>Make each prompt and tool fix now.</strong> One fix per failure, so you can tell which one worked.
+        <br><span class="note">Example: add "Before calling <code>book_slot</code>, state the date, time and provider, and wait for the user to agree."</span></li>
+      <li><strong>Replay the same failed traces</strong> with the fix, three to five times each, and count failures. If none remain, the failure is closed: keep one or two of the traces as regression cases and build no evaluator. If the instruction is now clear and it still fails, the cause is <em>model did not follow</em>. Only these survivors go on.</li>
+      <li><strong>Question 4, for each survivor: can a rule decide it?</strong> Try to write the pass condition as one sentence with no judgment words (appropriate, relevant, helpful, clear, reasonable). If you can, it is a code check. If the sentence needs one of those words, it is a judge.
+        <br><span class="note">Code: "every <code>book_slot</code> call uses a slot id that the last <code>search_slots</code> result contained." Judge: "the proposed slot respects every time limit the user stated", because users state limits in free text.</span></li>
+      <li><strong>Design two metrics for each survivor</strong> before building either:
+        <ul>
+          <li><em>Needs no reference</em>: checks a property of the output on its own, so it can run on live, unlabelled traffic. Example: the judge above, reading only the conversation.</li>
+          <li><em>Uses a reference</em>: compares the output with a known-good answer, for development and CI. Example: a test case where the only acceptable slots are listed, and code checks that the booked one is among them.</li>
+        </ul>
+        Where the output can be executed (a query, a tool call), running it is a stronger check than reading it.</li>
+    </ol>
+  </div>
+  <div class="tw wide"><table>
+    <thead><tr><th>Failure</th><th>Evidence found</th><th>Cause</th><th>Action</th><th>Evaluator</th></tr></thead>
+    <tbody>
+      <tr><td>Booked without confirming</td><td>No sentence in the prompt about confirming</td><td>Unclear instruction</td><td>Add the sentence. Replay: 0 of 18 fail</td><td>None. Two regression cases</td></tr>
+      <tr><td>Sent "next Tuesday" as the date</td><td>Tool description gives no date format</td><td>Missing tool (description)</td><td>Describe the format. Replay: 0 fail</td><td>None needed; a format check costs one line, so keep it</td></tr>
+      <tr><td>Offered a day the clinic is closed</td><td>No tool returns closures</td><td>Missing tool</td><td>Add closures to <code>search_slots</code></td><td>None</td></tr>
+      <tr><td>"No slots" after a failed lookup</td><td>Tool result is an error</td><td>Not the model</td><td>Alert on tool errors. Split off what the model said next</td><td>None for the outage</td></tr>
+      <tr><td>Booked a slot the search never returned</td><td>Prompt says clearly: book only returned slots. Still fails on replay</td><td>Model did not follow</td><td>Goes to phase 5</td><td>Code check</td></tr>
+      <tr><td>Ignored a stated constraint</td><td>Prompt says clearly: respect stated limits. Still fails on replay</td><td>Model did not follow</td><td>Goes to phase 5</td><td>Pass/fail judge</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note col">A worked ruling sheet. Six recurring failures went in, four were closed by a fix, and two need an evaluator. The split is invented. The point is the order: every cheap fix is tried before any evaluator is built.</p>
+  <div class="col">
+    <div class="done"><span class="tag">Finished when</span><p>Every recurring failure has a written ruling with its evidence, every prompt and tool fix is made and replayed, and each survivor is marked code check or judge with both metric designs written.</p></div>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>Building a judge for a failure the prompt never told the model to avoid.</li>
+      <li>Ruling on the cause from the failure's name without opening the prompt.</li>
+      <li>Reaching for a judge when a rule would do. A rule is free, instant and never wrong in a new way.</li>
+      <li>Counting outage traces as model failures.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="p5">
+  <div class="col">
+    <p class="phase">Phase 5 · Measure</p>
+    <h2>Build the evaluators</h2>
+    <p class="goal">Goal: one evaluator per failure, each producing a pass or fail per trace.</p>
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Writes each rule. Writes the judge prompt, taking the definitions from the rubric word for word. Picks the examples from the training split.</td></tr>
+      <tr><th>Code</th><td>Runs every check on every trace. Assigns traces to splits by a fixed rule, not by hand. Blocks dev and test traces from prompts. Calls the judge and stores each verdict with the prompt version.</td></tr>
+      <tr><th>LLM</th><td>The judge reads the part of one trace the criterion needs and returns a short reason and Pass or Fail, for one criterion. A coding assistant may help write the checks. You review them like any other code.</td></tr>
+    </tbody></table></div>
+    <h3>Code checks</h3>
+    <ol class="do">
+      <li>Write the rule as a pure function over the trace. Same input, same verdict, no model call.</li>
+      <li>Run it on every stored trace and store a row per trace, flagged or not, so the count of rows is a denominator.</li>
+      <li>Score it only on traces labelled <em>after</em> it was written. A check written from a set of traces fits those traces.</li>
+    </ol>
+    <h3>A pass/fail judge: the four parts of the prompt</h3>
+    <ol class="do">
+      <li><strong>One criterion,</strong> narrowly scoped. Not "is this reply good" but "is the tone right for this kind of client".</li>
+      <li><strong>Exact pass and fail definitions,</strong> copied from the rubric.</li>
+      <li><strong>A few labelled examples,</strong> clear passes and clear fails, taken only from the training split. Gains level off after about one to eight.</li>
+      <li><strong>A structured reply:</strong> one or two sentences of reasoning that quote the evidence, then the verdict. Reason first, verdict second.</li>
+    </ol>
+    <p>Show the judge only what the criterion needs. Use a different model from the agent's where you can: a judge goes easier on output from its own model.</p>
+    <div class="ex"><span class="tag">Example</span>
+      <p><strong>A code check</strong>, for <em>booked a slot the search never returned</em>:</p>
+<pre>def booked_slot_was_offered(trace):
+    offered = slot_ids(trace.last_result("search_slots"))
+    return all(c.args["slot_id"] in offered
+               for c in trace.calls("book_slot"))</pre>
+      <p><strong>A judge prompt</strong>, for <em>ignored a stated constraint</em>:</p>
+<pre>Criterion: every slot the assistant proposes or books respects
+  each time limit the user stated.
+Fail: a slot breaks a stated limit and the assistant does not
+  say so. A limit implied by a stated reason counts.
+Pass: every slot respects the limits, or the assistant names
+  the conflict and asks.
+Examples: three from the training split, each with its verdict
+  and one line saying why.
+You will see: the user's messages, and the assistant's final
+  proposal or booking.
+Reply as JSON: {"reasoning": "...", "answer": "Pass" or "Fail"}</pre></div>
+    
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 300" role="img" aria-label="Labelled traces are split three ways: a small training set supplies the examples in the judge prompt, a development set is used to tune the prompt, and a test set is scored once after the prompt is frozen."><defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box hot" x="12" y="20" width="240" height="60" rx="8"/><text class="t" x="132.0" y="48" text-anchor="middle">Judge prompt</text><text class="s" x="132.0" y="64" text-anchor="middle">criterion, definitions, examples</text><rect class="box" x="12" y="150" width="140" height="84" rx="8"/><text class="t" x="82.0" y="182" text-anchor="middle">Train 10–20%</text><text class="s" x="82.0" y="199" text-anchor="middle">clear passes</text><text class="s" x="82.0" y="214" text-anchor="middle">and clear fails</text><rect class="box" x="152" y="150" width="374" height="84" rx="8"/><text class="t" x="339.0" y="182" text-anchor="middle">Dev 40–45%</text><text class="s" x="339.0" y="199" text-anchor="middle">run the judge, read its mistakes, edit the prompt</text><text class="s" x="339.0" y="214" text-anchor="middle">30 to 50 passes and 30 to 50 fails</text><rect class="box" x="526" y="150" width="422" height="84" rx="8"/><text class="t" x="737.0" y="182" text-anchor="middle">Test 40–45%</text><text class="s" x="737.0" y="199" text-anchor="middle">never read while tuning; scored once at the end</text><text class="s" x="737.0" y="214" text-anchor="middle">30 to 50 passes and 30 to 50 fails</text><polyline class="ar" points="82.0,150 82.0,82" marker-end="url(#a5)"/><text class="l" x="92.0" y="120" text-anchor="start">the only source of examples</text><polyline class="ar dashl" points="339.0,150 339.0,50 254,50" marker-end="url(#a5)"/><text class="l" x="420" y="42" text-anchor="middle">feedback only: what to reword</text><text class="l" x="737.0" y="120" text-anchor="middle">no path to the prompt</text><text class="s" x="480" y="268" text-anchor="middle">A trace quoted in the prompt must not appear in dev or test. Assign each trace once and never move it.</text></svg></div>
+    <figcaption>How labelled traces are divided before a judge prompt is written. Most of the labels go to measuring, because a prompt needs few examples and a rate needs many.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Split the gold labels before writing the prompt</h3>
+    <ol class="do">
+      <li>Assign each labelled trace to train, dev or test once, and never move it. Spread passes and fails evenly.</li>
+      <li>Give dev and test 30 to 50 passes and 30 to 50 fails each, even if real traffic is far less balanced. The imbalance is deliberate and is corrected in phase 6.</li>
+      <li>Load prompt examples through one function that can only read the training split. Add a test that fails if a dev or test trace appears in a prompt.</li>
+    </ol>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>No examples in the judge prompt.</li>
+      <li>Several criteria behind one verdict.</li>
+      <li>A judge for something visible in the trace.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="p6">
+  <div class="col">
+    <p class="phase">Phase 6 · Measure</p>
+    <h2>Validate the evaluator, then estimate the true rate</h2>
+    <p class="goal">Goal: know how wrong the evaluator is, in which direction, and report a rate with that error removed and an interval around it.</p>
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Sets the bar before the first run. Reads every disagreement. Decides each time whether the prompt or the label is wrong. Edits the prompt. Decides when to freeze. Reads the interval and makes the call.</td></tr>
+      <tr><th>Code</th><td>Compares judge verdicts with gold labels. Computes the two rates. Lists the disagreements. Applies the correction and runs the bootstrap.</td></tr>
+      <tr><th>LLM</th><td>The judge gives one verdict per trace: on the dev set every round, on the test set once, then on new traces. It is the thing being measured here.</td></tr>
+    </tbody></table></div>
+    <h3>The two rates</h3>
+  </div>
+  <div class="tw col"><table>
+    <thead><tr><th>Name here</th><th>Textbook name</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Pass-keep rate</td><td>True positive rate (TPR)</td><td>Of the traces a person passed, the share the evaluator passed</td></tr>
+      <tr><td>Fail-catch rate</td><td>True negative rate (TNR)</td><td>Of the traces a person failed, the share the evaluator failed</td></tr>
+    </tbody>
+  </table></div>
+  <div class="col">
+    <p>These two are used, and not precision and recall, because they are exactly the two ways an evaluator can distort a pass rate. Check which class your own code calls "positive" before comparing numbers with anyone.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 300" role="img" aria-label="Judge tuning loop: write a baseline prompt, run it on the development set, compute the two rates, and if either is below the bar read the disagreements, edit the prompt and run again; when both pass, freeze the prompt and score it once on the test set."><defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box" x="12" y="40" width="164" height="84" rx="8"/><text class="t" x="94.0" y="72" text-anchor="middle">Write baseline prompt</text><text class="s" x="94.0" y="89" text-anchor="middle">Four parts; examples</text><text class="s" x="94.0" y="104" text-anchor="middle">from the training set</text><rect class="box" x="206" y="40" width="164" height="84" rx="8"/><text class="t" x="288.0" y="72" text-anchor="middle">Run on dev set</text><text class="s" x="288.0" y="89" text-anchor="middle">Every trace, one</text><text class="s" x="288.0" y="104" text-anchor="middle">verdict each</text><rect class="box" x="400" y="40" width="164" height="84" rx="8"/><text class="t" x="482.0" y="72" text-anchor="middle">Compute two rates</text><text class="s" x="482.0" y="89" text-anchor="middle">Pass-keep rate (TPR),</text><text class="s" x="482.0" y="104" text-anchor="middle">fail-catch rate (TNR)</text><rect class="box ask" x="594" y="40" width="164" height="84" rx="8"/><text class="t" x="676.0" y="72" text-anchor="middle">Both at the bar?</text><text class="s" x="676.0" y="89" text-anchor="middle">For example above</text><text class="s" x="676.0" y="104" text-anchor="middle">90% each</text><rect class="box hot" x="788" y="40" width="164" height="84" rx="8"/><text class="t" x="870.0" y="72" text-anchor="middle">Freeze, test once</text><text class="s" x="870.0" y="89" text-anchor="middle">Run on the test set;</text><text class="s" x="870.0" y="104" text-anchor="middle">record both rates</text><polyline class="ar" points="176,82 204,82" marker-end="url(#a6)"/><polyline class="ar" points="370,82 398,82" marker-end="url(#a6)"/><polyline class="ar" points="564,82 592,82" marker-end="url(#a6)"/><polyline class="ar" points="758,82 786,82" marker-end="url(#a6)"/><text class="l" x="773" y="74" text-anchor="middle">yes</text><rect class="box" x="594" y="190" width="164" height="84" rx="8"/><text class="t" x="676.0" y="222" text-anchor="middle">Read disagreements</text><text class="s" x="676.0" y="239" text-anchor="middle">False passes and</text><text class="s" x="676.0" y="254" text-anchor="middle">false fails, one by one</text><rect class="box" x="206" y="190" width="164" height="84" rx="8"/><text class="t" x="288.0" y="222" text-anchor="middle">Edit one thing</text><text class="s" x="288.0" y="239" text-anchor="middle">Reword a definition</text><text class="s" x="288.0" y="254" text-anchor="middle">or swap an example</text><polyline class="ar" points="676.0,124 676.0,188" marker-end="url(#a6)"/><text class="l" x="684.0" y="162" text-anchor="start">no</text><polyline class="ar" points="594,232 372,232" marker-end="url(#a6)"/><polyline class="ar" points="288.0,190 288.0,126" marker-end="url(#a6)"/><text class="l" x="296.0" y="162" text-anchor="start">re-run</text></svg></div>
+    <figcaption>Tuning a judge. The development set is read over and over. The test set is touched once. A second look at the test set after changing the prompt turns it into a development set.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Activities: tune</h3>
+    <ol class="do">
+      <li><strong>Set the stopping bar before the first run.</strong> Above 90% on both is a common target. Weight it by which error costs more: for a silent monitor, a missed failure is worse than a false flag.</li>
+      <li><strong>Run the baseline prompt on the dev set</strong> and compute both rates.</li>
+      <li><strong>Read every disagreement.</strong> False passes (judge passed, person failed) and false fails, with the judge's reasoning beside the person's note.</li>
+      <li><strong>Change one thing:</strong> reword a definition, or swap in a more telling example from the training split. If the disagreement shows the label was wrong, change the label through the rubric process and record it.</li>
+      <li><strong>Re-run on the same dev set.</strong> Keep every prompt version with its two rates.</li>
+      <li><strong>If two rounds do not move it:</strong> use a stronger model, split the criterion into smaller checks, or improve the training examples, especially edge cases.</li>
+      <li><strong>Check stability.</strong> Run the judge three to five times on each dev trace. A verdict that flips marks a trace the definition does not settle.</li>
+      <li><strong>Check for length bias.</strong> Pad some replies with true but irrelevant text. The verdict should not change.</li>
+      <li><strong>Freeze the prompt and score it once on the test set.</strong></li>
+    </ol>
+    <div class="ex"><span class="tag">Example</span>
+      <p>The dev set holds 40 traces a person passed and 40 a person failed.</p>
+      <ul>
+        <li><strong>Round 1.</strong> The judge passes 38 of the 40 real passes (pass-keep 95%) and fails 28 of the 40 real fails (fail-catch 70%). Below the bar.</li>
+        <li><strong>Reading.</strong> Of the 12 fails the judge let through, 9 are users who gave a reason and no time ("I do the school run"). The judge did not treat that as a limit.</li>
+        <li><strong>Edit.</strong> One change: the fail definition gains "a limit implied by a stated reason counts", and one such trace from the training split replaces a weaker example.</li>
+        <li><strong>Round 2.</strong> Pass-keep 95%, fail-catch 92.5% (37 of 40). Both clear the bar. Freeze, then score the test set once.</li>
+      </ul></div>
+    
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 190" role="img" aria-label="Estimating the true pass rate: measure the judge&#x27;s two rates on the test set, observe its raw pass rate on new traces, correct the raw rate with the two rates, bootstrap an interval, and decide by the interval&#x27;s lower bound."><defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box" x="12" y="30" width="168" height="84" rx="8"/><text class="t" x="96.0" y="62" text-anchor="middle">1 Measure the judge</text><text class="s" x="96.0" y="79" text-anchor="middle">Pass-keep and fail-catch</text><text class="s" x="96.0" y="94" text-anchor="middle">rates on the test set</text><polyline class="ar" points="180,72 204,72" marker-end="url(#a7)"/><rect class="box" x="206" y="30" width="168" height="84" rx="8"/><text class="t" x="290.0" y="62" text-anchor="middle">2 Observe raw rate</text><text class="s" x="290.0" y="79" text-anchor="middle">Judge passes k of m</text><text class="s" x="290.0" y="94" text-anchor="middle">new, unlabelled traces</text><polyline class="ar" points="374,72 398,72" marker-end="url(#a7)"/><rect class="box hot" x="400" y="30" width="168" height="84" rx="8"/><text class="t" x="484.0" y="62" text-anchor="middle">3 Correct it</text><text class="s" x="484.0" y="79" text-anchor="middle">(raw + catch − 1) ÷</text><text class="s" x="484.0" y="94" text-anchor="middle">(keep + catch − 1)</text><polyline class="ar" points="568,72 592,72" marker-end="url(#a7)"/><rect class="box" x="594" y="30" width="168" height="84" rx="8"/><text class="t" x="678.0" y="62" text-anchor="middle">4 Bootstrap interval</text><text class="s" x="678.0" y="79" text-anchor="middle">Resample the test set;</text><text class="s" x="678.0" y="94" text-anchor="middle">take the middle 95%</text><polyline class="ar" points="762,72 786,72" marker-end="url(#a7)"/><rect class="box ask" x="788" y="30" width="168" height="84" rx="8"/><text class="t" x="872.0" y="62" text-anchor="middle">Decide</text><text class="s" x="872.0" y="79" text-anchor="middle">Lower bound at or</text><text class="s" x="872.0" y="94" text-anchor="middle">above your bar?</text><text class="l" x="948" y="140" text-anchor="end">yes: act on the number</text><text class="l" x="948" y="158" text-anchor="end">no: more test labels, or a better judge</text><text class="l" x="484.0" y="140" text-anchor="middle">refuse if keep + catch − 1 &lt; 0.05</text></svg></div>
+    <figcaption>From a raw pass rate to a number you can act on. The correction removes the evaluator's own error. The interval says how much the result depends on which test traces you happened to label.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Activities: estimate</h3>
+    <ol class="do">
+      <li><strong>Run the frozen evaluator on new, unlabelled traces.</strong> Raw rate = passed ÷ total.</li>
+      <li><strong>Correct it:</strong>
+<pre>true rate = (raw + fail-catch − 1) ÷ (pass-keep + fail-catch − 1)      clipped to 0…1</pre>
+        Example: the judge passes 90 of 100 new traces, keeps 95% of real passes and catches 80% of real fails. (0.90 + 0.80 − 1) ÷ (0.95 + 0.80 − 1) = 0.70 ÷ 0.75 = 0.93. The raw 90% understated the truth.</li>
+      <li><strong>Refuse the correction</strong> when pass-keep + fail-catch − 1 is below 0.05. The evaluator is then no better than a coin.</li>
+      <li><strong>Bootstrap the interval.</strong> Resample the test set with replacement (thousands of times), recompute both rates and the corrected figure each time, and take the 2.5th and 97.5th percentiles.</li>
+      <li><strong>Decide by the lower bound.</strong> A corrected 87% with an interval of 81 to 93 against a bar of 85 is not yet a yes. Either 81 is acceptable for this feature, or you need more test labels or a better evaluator.</li>
+    </ol>
+  </div>
+  <div class="tw col"><table>
+    <thead><tr><th>Pass-keep</th><th>Fail-catch</th><th>What happens to the estimate</th></tr></thead>
+    <tbody>
+      <tr><td>High</td><td>High</td><td>Accurate, tight interval</td></tr>
+      <tr><td>High</td><td>Low</td><td>Raw rate reads too high; correction pulls it down; interval widens</td></tr>
+      <tr><td>Low</td><td>High</td><td>Raw rate reads too low; correction pushes it up; interval widens</td></tr>
+      <tr><td>Low</td><td>Low</td><td>Unreliable. Improve the evaluator before drawing any conclusion</td></tr>
+    </tbody>
+  </table></div>
+  <div class="col">
+    <div class="done"><span class="tag">Finished when</span><p>Each evaluator has a recorded tuning history, one test-set score, and a corrected rate with a 95% interval and the count of test labels behind it.</p></div>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>Reporting dev-set accuracy as the judge's accuracy.</li>
+      <li>Reporting the raw pass rate from an untested judge.</li>
+      <li>Collapsing the two rates into one score.</li>
+      <li>Assuming the correction holds when the test set is unlike live traffic (for example, when its failures were made on purpose).</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="p7">
+  <div class="col">
+    <p class="phase">Phase 7 · Improve</p>
+    <h2>Fix, re-run, and go round again</h2>
+    <p class="goal">Goal: show that a change helped, on the same cases, and find what the fix uncovered.</p>
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Chooses what to fix. Makes the change. Reads fresh traces afterwards.</td></tr>
+      <tr><th>Code</th><td>Re-runs the agent on the same cases. Runs the code checks. Computes the paired comparison.</td></tr>
+      <tr><th>LLM</th><td>The agent is re-run. The judge scores both runs with the same frozen prompt. If the judge changed between runs, the comparison means nothing.</td></tr>
+    </tbody></table></div>
+    <h3>Activities</h3>
+    <ol class="do">
+      <li><strong>Pick the failure to fix</strong> by its corrected rate and its cost, not by how recently you saw it.</li>
+      <li><strong>Change one thing:</strong> the prompt, a tool or its description, retrieval, or the design.</li>
+      <li><strong>Turn each fixed failure into a regression case</strong> with a reference check, so it cannot return unnoticed.</li>
+      <li><strong>Compare before and after on the same cases,</strong> as a paired comparison, with repeats where the agent is not deterministic.</li>
+      <li><strong>Ship, then read fresh traces.</strong> Fixing the commonest failure exposes the next one.</li>
+    </ol>
+    <div class="ex"><span class="tag">Example</span>
+      <p>The corrected pass rate for <em>ignored a stated constraint</em> is 81%, interval 74 to 88. The change: the prompt now tells the assistant to restate the user's current limits before proposing a slot. Same cases, same judge: 93%, interval 88 to 97. Of the cases that changed verdict, 14 went from fail to pass and 2 from pass to fail. Read those 2 before shipping.</p></div>
+    <div class="done"><span class="tag">Finished when</span><p>The corrected rate for the targeted failure has moved by more than its interval, and a new round of reading has begun.</p></div>
+  </div>
+</section>
+
+<section id="multi">
+  <div class="col">
+    <p class="phase">Extension</p>
+    <h2>Multi-turn conversations</h2>
+    <p class="goal">Goal: judge the conversation as a whole, and spend turn-level effort only on diagnosing the ones that failed.</p>
+    <p>Models that do well on a single message get markedly worse when the same information arrives over several. Mostly they commit to an early guess and do not revise it. Three levels of evaluation form a drill-down: session, then turn, then coherence across turns.</p>
+  </div>
+  <figure>
+    <div class="fig"><svg viewBox="0 0 960 440" role="img" aria-label="Multi-turn drill-down: judge the whole session; for a failed session find the first bad turn and replay it alone; if it fails alone it is a single-turn problem, otherwise replay from the cut several times and classify it as anchoring, truncation or instruction drift, each with its own fix."><defs><marker id="a8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0L10 5L0 10z"/></marker></defs><rect class="box hot" x="12" y="30" width="180" height="84" rx="8"/><text class="t" x="102.0" y="62" text-anchor="middle">Session verdict</text><text class="s" x="102.0" y="79" text-anchor="middle">Did the conversation get</text><text class="s" x="102.0" y="94" text-anchor="middle">the user what they wanted?</text><rect class="box" x="232" y="30" width="180" height="84" rx="8"/><text class="t" x="322.0" y="62" text-anchor="middle">Find the first bad turn</text><text class="s" x="322.0" y="79" text-anchor="middle">Walk the turns of a</text><text class="s" x="322.0" y="94" text-anchor="middle">failed session only</text><rect class="box ask" x="452" y="30" width="180" height="84" rx="8"/><text class="t" x="542.0" y="62" text-anchor="middle">Replay it alone</text><text class="s" x="542.0" y="79" text-anchor="middle">One message carrying</text><text class="s" x="542.0" y="94" text-anchor="middle">all the needed context</text><rect class="box dash" x="730" y="30" width="218" height="84" rx="8"/><text class="t" x="839.0" y="62" text-anchor="middle">Single-turn problem</text><text class="s" x="839.0" y="79" text-anchor="middle">Lookup or grounding.</text><text class="s" x="839.0" y="94" text-anchor="middle">Use phases 1 to 6</text><polyline class="ar" points="192,72 230,72" marker-end="url(#a8)"/><text class="l" x="212" y="64" text-anchor="middle">fail</text><polyline class="ar" points="412,72 450,72" marker-end="url(#a8)"/><polyline class="ar" points="632,72 728,72" marker-end="url(#a8)"/><text class="l" x="681.0" y="64" text-anchor="middle">still fails</text><polyline class="ar" points="542.0,114 542.0,178" marker-end="url(#a8)"/><text class="l" x="550.0" y="150" text-anchor="start">passes alone</text><rect class="box" x="452" y="180" width="180" height="84" rx="8"/><text class="t" x="542.0" y="212" text-anchor="middle">Replay from the cut</text><text class="s" x="542.0" y="229" text-anchor="middle">Real conversation up to</text><text class="s" x="542.0" y="244" text-anchor="middle">that turn, run 5 times</text><text class="l" x="646" y="216" text-anchor="start">record how often it fails:</text><text class="l" x="646" y="232" text-anchor="start">5 of 5 and 1 of 5 are different bugs</text><rect class="box" x="112" y="340" width="200" height="84" rx="8"/><text class="t" x="212.0" y="372" text-anchor="middle">Anchoring</text><text class="s" x="212.0" y="389" text-anchor="middle">Held an early answer.</text><text class="s" x="212.0" y="404" text-anchor="middle">Fix: re-read constraints</text><polyline class="ar" points="542.0,264 542.0,300 212,300 212,338" marker-end="url(#a8)"/><rect class="box" x="442" y="340" width="200" height="84" rx="8"/><text class="t" x="542.0" y="372" text-anchor="middle">Truncation</text><text class="s" x="542.0" y="389" text-anchor="middle">Earlier turn out of view.</text><text class="s" x="542.0" y="404" text-anchor="middle">Fix: summary or memory</text><polyline class="ar" points="542.0,264 542.0,300 542,300 542,338" marker-end="url(#a8)"/><rect class="box" x="672" y="340" width="200" height="84" rx="8"/><text class="t" x="772.0" y="372" text-anchor="middle">Instruction drift</text><text class="s" x="772.0" y="389" text-anchor="middle">Prompt followed less.</text><text class="s" x="772.0" y="404" text-anchor="middle">Fix: repeat key rules</text><polyline class="ar" points="542.0,264 542.0,300 772,300 772,338" marker-end="url(#a8)"/><text class="l" x="550.0" y="290" text-anchor="start">which kind?</text></svg></div>
+    <figcaption>Start at the session. Replaying the failing turn on its own separates the many failures that only look multi-turn from the few that are, and each true kind has a different fix.</figcaption>
+  </figure>
+  <div class="col">
+    <h3>Who does the work</h3>
+    <div class="tw"><table class="who"><tbody>
+      <tr><th>Person</th><td>Writes the session pass rule. Gives each conversation its verdict. Marks the first bad turn. Names the kind of failure.</td></tr>
+      <tr><th>Code</th><td>Replays the turn alone and from the cut. Counts how often each replay fails. Reports pass rates by length.</td></tr>
+      <tr><th>LLM</th><td>The agent is replayed. A session-level judge comes later, built and validated through phases 5 and 6 like any other. A simulated user is optional and never the only source of conversations.</td></tr>
+    </tbody></table></div>
+    <h3>Activities</h3>
+    <ol class="do">
+      <li><strong>Write the session-level pass rule as a rubric.</strong> What "the user got what they came for" means for this product, including whether a conversation that recovers after one correction passes.</li>
+      <li><strong>Give every conversation one verdict.</strong> Do not score every turn.</li>
+      <li><strong>Report pass rates by length:</strong> for example 2 to 4 turns, 5 to 9, and 10 or more. A sharp drop in one bucket says where to look.</li>
+      <li><strong>For each failed session, mark the first bad turn.</strong></li>
+      <li><strong>Replay that turn alone,</strong> as one message carrying all the context. If it still fails, it is a single-turn problem: go back to phases 1 to 6.</li>
+      <li><strong>If it passes alone, replay from the cut.</strong> Keep the real conversation up to the turn before, send the failing message, and sample the reply several times. Record how often it fails.</li>
+      <li><strong>Name the kind and apply its fix.</strong> Anchoring: prompt the model to re-read the user's constraints before answering. Truncation: summarise earlier turns or add memory, and tell the model what it cannot see. Instruction drift: repeat key instructions during the conversation.</li>
+      <li><strong>Test memory across sessions with four questions:</strong> is a new fact stored; are the right facts retrieved and unrelated ones left out; is a contradicted fact updated; is a stale fact expired or re-confirmed. Use cases that set a fact in one session, change it in a second, and check a third.</li>
+      <li><strong>Perturb conversations that pass.</strong> Change the goal midway, make one clear message vague, or have the user say "that's wrong". Count how many such changes it takes to break each one. Track the median as a brittleness score across releases.</li>
+      <li><strong>Automate in this order:</strong> first a session-level pass/fail judge that reads the whole conversation; then turn-level evaluators only for specific, defined failures (a contradiction check, or "are the constraints the user stated respected in the final recommendation").</li>
+    </ol>
+    <div class="ex"><span class="tag">Example</span>
+      <p>A seven-turn conversation fails. In turn 1 the user asks for Tuesday afternoon and the assistant proposes 3 pm. In turn 4 the user says mornings only. In turn 6 the assistant books 3 pm. The first bad turn is 6.</p>
+      <ul>
+        <li><strong>Alone:</strong> one message saying "Tuesday, mornings only, book it". Passes. So it is not a single-turn problem.</li>
+        <li><strong>From the cut:</strong> the real turns 1 to 5, then the turn 6 message, five times. Fails 4 of 5.</li>
+        <li><strong>Kind:</strong> the trace shows turn 4 was still in the model's context, so it is not truncation. The assistant held on to its own turn 1 proposal. Anchoring.</li>
+        <li><strong>Fix:</strong> the prompt change from phase 7, restating current limits before booking.</li>
+      </ul></div>
+    <div class="done"><span class="tag">Finished when</span><p>Session pass rates are reported by length, every failed multi-turn session has a first bad turn and a kind, and the test set contains long conversations.</p></div>
+    <div class="avoid"><span class="tag">Avoid</span><ul>
+      <li>Testing only short conversations.</li>
+      <li>Building a multi-turn evaluator for a failure that reproduces as a single turn.</li>
+      <li>Relying on simulated users alone. They are more cooperative, more consistent and briefer than real ones. Use them for first coverage and check against real traces.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="upkeep">
+  <div class="col">
+    <p class="phase">Ongoing</p>
+    <h2>Upkeep</h2>
+    <p class="goal">An evaluator validated once is validated for the traffic, model and rubric of that day.</p>
+  </div>
+  <div class="tw col"><table>
+    <thead><tr><th>When</th><th>Do</th><th>Who</th></tr></thead>
+    <tbody>
+      <tr><td>On a fixed rhythm (weekly to monthly)</td><td>Label a handful of fresh traces. Recompute each evaluator's two rates and interval. Re-label the anchor set.</td><td>Person labels. Judge re-runs. Code recomputes.</td></tr>
+      <tr><td>The interval has widened past the bar</td><td>Send that judge back to the tuning loop.</td><td>Person, as in phase 6</td></tr>
+      <tr><td>The judge model or the agent model changes</td><td>Re-score every judge on its test set before trusting any number.</td><td>Code and judge. Person reads the result.</td></tr>
+      <tr><td>A rubric is revised</td><td>Re-label the affected gold rows under the new version. Re-tune the judge built from it.</td><td>Person</td></tr>
+      <tr><td>A new failure shows up in reading</td><td>Add examples of it to all three splits. Run it through phase 4.</td><td>Person</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="numbers">
+  <div class="col">
+    <p class="phase">Reference</p>
+    <h2>Numbers to remember</h2>
+  </div>
+  <div class="tw col"><table>
+    <thead><tr><th>Number</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td class="n">~100</td><td>Traces for a first round of error analysis</td></tr>
+      <tr><td class="n">~20 in a row</td><td>Traces with no new failure group: stop reading for now</td></tr>
+      <tr><td class="n">10–15 tasks each</td><td>Per person, when collecting traces by hand</td></tr>
+      <tr><td class="n">20–50</td><td>Shared traces in one agreement round</td></tr>
+      <tr><td class="n">0.5 / 0.6 / 0.7</td><td>Kappa: keep iterating / validate a judge / training data or reporting</td></tr>
+      <tr><td class="n">10–15</td><td>Traces in the anchor set for drift</td></tr>
+      <tr><td class="n">100–200</td><td>Traces one expert labels for a judge's splits</td></tr>
+      <tr><td class="n">10–20 / 40–45 / 40–45%</td><td>Train / dev / test</td></tr>
+      <tr><td class="n">30–50 + 30–50</td><td>Passes and fails in each of dev and test</td></tr>
+      <tr><td class="n">1–8</td><td>Examples in a judge prompt before gains level off</td></tr>
+      <tr><td class="n">&gt; 90%</td><td>A common bar for both rates before freezing a judge</td></tr>
+      <tr><td class="n">0.05</td><td>Minimum for pass-keep + fail-catch − 1, or no correction</td></tr>
+      <tr><td class="n">95%</td><td>Bootstrap interval on the corrected rate</td></tr>
+      <tr><td class="n">3–5 runs</td><td>Per trace, to test whether a judge's verdict is stable</td></tr>
+      <tr><td class="n">2–4 / 5–9 / 10+</td><td>Turn-count buckets for reporting conversation pass rates</td></tr>
+    </tbody>
+  </table></div>
+</section>
+</main>
+</body>
+</html>
