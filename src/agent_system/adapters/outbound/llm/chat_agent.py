@@ -303,6 +303,11 @@ async def _close_open_steps(deps: ChatDeps, stopped: str) -> None:
                                      "duration_ms": round(deps.now_ms() - step["t_ms"], 1)})
 
 
+def _asked(args: dict[str, Any]) -> str:
+    """A tool's arguments as the one line a retrieval record keeps for "what was asked"."""
+    return " ".join(f"{k}={v}" for k, v in args.items() if v not in (None, [], ""))
+
+
 async def _record(ctx: RunContext[ChatDeps], tool: str, args: dict[str, Any], ok: bool, result: str,
                   started: float, *, fetched: tuple[str, list[dict[str, Any]]] | None = None) -> str:
     """Record a finished tool call. `fetched` is `(what was asked, items)` for a tool that
@@ -468,9 +473,13 @@ async def list_entities(ctx: RunContext[ChatDeps], kind: Literal["people", "pets
     key, arg = {"people": ("list_people", "relationship_type"), "pets": ("list_pets", "species"),
                 "places": ("list_places", "location_type"), "preferences": ("list_preferences", "category")}[kind]
     extra = {arg: filter.strip().lower()} if filter and filter.strip() else {}
-    ok, text = _text(await _call(ctx, key, **_kg(ctx), **extra))
-    return await _record(ctx, "list_entities", {"kind": kind, "filter": filter}, ok,
-                         _clip(text, hint="add a filter"), started)
+    result = await _call(ctx, key, **_kg(ctx), **extra)
+    ok, text = _text(result)
+    shown = _clip(text, hint="add a filter")
+    item = {"people": "person", "pets": "pet", "places": "place", "preferences": "preference"}[kind]
+    fetched = (" ".join(x for x in (kind, filter) if x),
+               retrieval_hits.record_hits(getattr(result, "data", None), shown, item)) if ok else None
+    return await _record(ctx, "list_entities", {"kind": kind, "filter": filter}, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -506,11 +515,13 @@ async def get_upcoming_events(
     started = time.perf_counter()
     args = {"timeframe": timeframe, "search": search, "when": when, "date": date}
     async with _session(ctx.deps) as session:
-        ok, text = _text(await _call(ctx, "get_upcoming_events", user_id=ctx.deps.user_id, timeframe=timeframe,
-                                     search_query=search, temporal_filter=when, specific_date=date,
-                                     session=session, google_calendar=ctx.deps.google_calendar))
-    return await _record(ctx, "get_upcoming_events", args, ok,
-                         _clip(text, hint="add a search keyword or a shorter timeframe"), started)
+        result = await _call(ctx, "get_upcoming_events", user_id=ctx.deps.user_id, timeframe=timeframe,
+                             search_query=search, temporal_filter=when, specific_date=date,
+                             session=session, google_calendar=ctx.deps.google_calendar)
+    ok, text = _text(result)
+    shown = _clip(text, hint="add a search keyword or a shorter timeframe")
+    fetched = (_asked(args), retrieval_hits.record_hits(getattr(result, "data", None), shown, "calendar_event")) if ok else None
+    return await _record(ctx, "get_upcoming_events", args, ok, shown, started, fetched=fetched)
 
 
 @chat_agent.tool
@@ -532,9 +543,12 @@ async def get_houston_events(ctx: RunContext[ChatDeps], query: str | None = None
     whole result grouped as it is given, not only the first few, and keep each event's note.
     """
     started = time.perf_counter()
-    ok, text = _text(await _call(ctx, "get_houston_events", query=query, category=category, when=when, limit=40))
-    return await _record(ctx, "get_houston_events", {"query": query, "category": category, "when": when}, ok,
-                         _clip(text, limit=_EVENTS_CHARS, hint="add a query, a category or a narrower `when`"), started)
+    result = await _call(ctx, "get_houston_events", query=query, category=category, when=when, limit=40)
+    ok, text = _text(result)
+    args = {"query": query, "category": category, "when": when}
+    shown = _clip(text, limit=_EVENTS_CHARS, hint="add a query, a category or a narrower `when`")
+    fetched = (_asked(args), retrieval_hits.record_hits(getattr(result, "data", None), shown, "event")) if ok else None
+    return await _record(ctx, "get_houston_events", args, ok, shown, started, fetched=fetched)
 
 
 class CalendarEvent(BaseModel):

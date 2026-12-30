@@ -1259,9 +1259,10 @@ No model calls. Done when: a new traced turn on each path shows its items in Rev
 the recall-tool gap (3 of 49) is closed for new turns.
 
 **Built.** `docs/evals.md`, "What was fetched, item by item", says what is recorded and how
-"shown to the model" is decided on each path. Left out on purpose, and still only in the
-tool-call text: the graph explorer's tools, the research lanes, group recall and the events
-tools. Traces stored before this have no rank and, for tool lookups, no record at all.
+"shown to the model" is decided on each path. The memory lists, the events tools, group
+recall and the graph explorer's lookups are included. Research runs are not: they keep their
+sources and findings in their own tables and are not stored as turns, so Review does not show
+them. Traces stored before this have no rank and, for tool lookups, no record at all.
 
 #### C7-2. A retrieval test set for memory
 

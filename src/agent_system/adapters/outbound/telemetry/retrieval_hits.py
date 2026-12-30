@@ -104,3 +104,45 @@ def recipe_hits(recipes: Iterable[tuple[Any, Any]], shown: int) -> list[dict[str
              "content": ", ".join(str(getattr(i, "name", i)) for i in getattr(recipe, "ingredients", []) or []),
              "used_in_prompt": i < shown}
             for i, (library_id, recipe) in enumerate(recipes)]
+
+
+_LABEL_KEYS = ("name", "title", "value", "label")
+_SKIP_KEYS = frozenset({"id", "user_id", "url", "embedding", "sort_dt"})
+
+
+def record_hits(rows: Any, shown: str | None = None, kind: str = "record") -> list[dict[str, Any]]:
+    """Stored records a tool listed (people, pets, places, preferences, calendar and public
+    events): dicts with a name or title and a few plain fields, in the order the tool returned
+    them. One was shown if its name is in the text the model got, which a long list may cut."""
+    hits = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        label = next((str(row[k]) for k in _LABEL_KEYS if row.get(k)), "")
+        detail = " | ".join(f"{k}: {v}" for k, v in row.items()
+                            if k not in _SKIP_KEYS and k not in _LABEL_KEYS and isinstance(v, (str, int, float)) and v != "")
+        hit: dict[str, Any] = {"type": kind, "id": row.get("id"), "name": label, "content": detail or label}
+        if row.get("url"):
+            hit["url"] = str(row["url"])
+        if shown is not None:
+            hit["used_in_prompt"] = shown_in(shown, label)
+        hits.append(hit)
+    return hits
+
+
+def graph_node_hits(nodes: Iterable[tuple[Any, float | None, str]], shown: int) -> list[dict[str, Any]]:
+    """Graph nodes a graph tool found: `(node, score, how it was reached)`, best or nearest
+    first, the first `shown` of which were listed for the model."""
+    return [{"type": f"kg:{getattr(node, 'type', '')}", "id": getattr(node, "id", None),
+             "name": getattr(node, "label", ""), "score": score, "content": detail or getattr(node, "label", ""),
+             "used_in_prompt": i < shown}
+            for i, (node, score, detail) in enumerate(nodes)]
+
+
+#: Tools whose data is a list of stored records, and what to call each item.
+RECORD_TOOLS = {
+    "list_known_people": "person", "list_pets": "pet", "list_locations": "place", "get_user_preferences": "preference",
+    "get_upcoming_events": "calendar_event", "get_houston_events": "event",
+}
+#: Tools whose data has the recall shape (stored facts, matching messages, graph entries).
+RECALL_TOOLS = frozenset({"recall_about_topic", "recall_from_period", "recall_group_topic"})

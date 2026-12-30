@@ -194,6 +194,104 @@ def test_the_used_in_prompt_limit_is_the_one_the_prompt_uses():
     assert nodes.related_history_limit(conversation) == 10
 
 
+# --- lists, events, group recall and the graph explorer ----------------------
+
+PEOPLE = [{"id": "p1", "name": "Mara Quill", "relationship_type": "sister", "mention_count": 4},
+          {"id": "p2", "name": "Otis Brandt", "relationship_type": "friend", "mention_count": 1}]
+EVENTS = [{"title": "Kiln Open Day", "description": "Free entry.", "location": "Birch Street", "start_time": "2027-01-09T10:00:00",
+           "categories": ["arts"], "url": "https://events.example/kiln"},
+          {"title": "Glaze Workshop", "description": "", "location": "Birch Street", "start_time": "2027-01-10T14:00:00",
+           "categories": ["arts"], "url": "https://events.example/glaze"}]
+
+
+def test_a_listed_record_is_shown_only_if_its_name_reached_the_model():
+    hits = retrieval_hits.record_hits(PEOPLE, "**People (2):**\n- **Mara Quill** (sister)", "person")
+    assert [(h["name"], h["type"], h["used_in_prompt"]) for h in hits] == [
+        ("Mara Quill", "person", True), ("Otis Brandt", "person", False)]
+    assert hits[0]["content"] == "relationship_type: sister | mention_count: 4"
+    assert hits[0]["id"] == "p1"
+    assert retrieval_hits.record_hits({"not": "a list"}) == []
+
+
+async def test_loop_lists_and_events_are_recorded():
+    fakes = Fakes(
+        list_people=ToolResult(success=True, data=PEOPLE, message="- **Mara Quill** (sister)\n- **Otis Brandt** (friend)"),
+        get_houston_events=ToolResult(success=True, data=EVENTS, message="## Events\n- Kiln Open Day\n- Glaze Workshop"),
+        get_upcoming_events=ToolResult(success=True, data=[], message="Nothing on your calendar."),
+    )
+    model, _, _ = scripted(("list_entities", {"kind": "people"}), ("get_houston_events", {"query": "kiln", "when": "weekend"}),
+                           ("get_upcoming_events", {"timeframe": "week"}), "Done.")
+    trace = TurnTrace()
+    await run_chat_loop("what is on?", deps=fakes.deps(trace=trace), model=model)
+
+    people = only(trace, "tool:list_entities")
+    assert (people["query"], [h["name"] for h in people["hits"]]) == ("people", ["Mara Quill", "Otis Brandt"])
+    events = only(trace, "tool:get_houston_events")
+    assert events["query"] == "query=kiln when=weekend"
+    assert [(h["name"], h["url"], h["used_in_prompt"]) for h in events["hits"]] == [
+        ("Kiln Open Day", "https://events.example/kiln", True), ("Glaze Workshop", "https://events.example/glaze", True)]
+    assert only(trace, "tool:get_upcoming_events")["total"] == 0
+
+
+async def test_state_machine_records_lists_events_and_group_recall(monkeypatch):
+    async def fake_people(**kwargs):
+        return tools.ToolResult(success=True, data=PEOPLE, message="- **Mara Quill** (sister)")
+
+    async def fake_events(**kwargs):
+        return tools.ToolResult(success=True, data=EVENTS, message="## Events\n- Kiln Open Day\n- Glaze Workshop")
+
+    async def fake_group(**kwargs):
+        return tools.ToolResult(success=True, data=RECALL, message=RECALL_MESSAGE)
+
+    monkeypatch.setitem(tools.AVAILABLE_TOOLS["list_known_people"], "function", fake_people)
+    monkeypatch.setitem(tools.AVAILABLE_TOOLS["get_houston_events"], "function", fake_events)
+    monkeypatch.setitem(tools.AVAILABLE_TOOLS["recall_group_topic"], "function", fake_group)
+    ctx = _ctx()
+    for name, args in (("list_known_people", {}), ("get_houston_events", {"query": "kiln"}),
+                       ("recall_group_topic", {"topic": "kilns", "group_id": "g1"})):
+        ctx.state.tool_name, ctx.state.tool_arguments = name, args
+        await nodes.ExecuteTool().run(ctx)
+
+    trace = ctx.deps.trace
+    assert [r["source"] for r in trace.retrievals] == [
+        "tool:list_known_people", "tool:get_houston_events", "tool:recall_group_topic"]
+    # this engine appends the tool's raw data to its message, so every listed person is shown
+    assert [h["used_in_prompt"] for h in only(trace, "tool:list_known_people")["hits"]] == [True, True]
+    assert only(trace, "tool:get_houston_events")["query"] == "kiln"
+    assert only(trace, "tool:recall_group_topic")["total"] == 12
+
+
+async def test_graph_explorer_lookups_reach_the_trace():
+    from agent_system.adapters.outbound.llm.graph_agent import ask_graph
+    from agent_system.evals.graph_qa import load_graph_suite
+    from tests.unit.graph.test_graph_explorer import scripted as graph_scripted
+
+    snap = load_graph_suite().snapshot()
+    maya = snap.handle("p-maya")
+    model, _ = graph_scripted(("search_nodes", {"query": "Maya", "limit": 1}), ("get_node", {"node": maya}),
+                              ("traverse", {"start": maya, "depth": 1}), ("search_nodes", {"query": "zzzz-nothing"}),
+                              {"answer": "Maya Okafor is your sibling.", "highlight": [maya]})
+    out = await ask_graph(snap, "Who is Maya?", model=model)
+
+    assert [found["tool"] for found in out.lookups] == ["search_nodes", "get_node", "traverse", "search_nodes"]
+    assert "lookups" not in out.to_dict()  # the trace's copy, not the response's
+    search, node, walk, empty = out.lookups
+    assert search["hits"][0]["id"] == "p-maya"
+    assert search["hits"][0]["used_in_prompt"] is True
+    assert all(not h["used_in_prompt"] for h in search["hits"][1:])  # limit=1: found, not listed
+    assert search["total"] >= len(search["hits"])
+    assert node["hits"][0]["name"] == "Maya Okafor"
+    assert node["total"] == len(node["hits"])
+    assert walk["hits"]
+    assert all(h["content"].startswith("hop 1:") for h in walk["hits"])
+    assert (empty["hits"], empty["total"]) == ([], 0)
+
+    trace = TurnTrace()
+    for found in out.lookups:
+        trace.add_retrieval(f"tool:{found['tool']}", found["query"], found["hits"], total=found["total"])
+    assert trace.retrievals[0]["total"] == search["total"]
+
+
 # --- journal and recipes -----------------------------------------------------
 
 

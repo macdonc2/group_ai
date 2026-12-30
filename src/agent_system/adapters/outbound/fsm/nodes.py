@@ -1446,7 +1446,8 @@ class ExecuteTool(BaseNode[WorkflowState, AgentDependencies, WorkflowResult]):
                 result = await run_tool(tool_name, tool_func, interceptor=ctx.deps.tool_interceptor, **tool_args)
 
             tool_ok = bool(result.success)
-            if tool_ok and tool_name in ("recall_about_topic", "recall_from_period", "search_internal_docs"):
+            if tool_ok and (tool_name == "search_internal_docs" or tool_name in retrieval_hits.RECALL_TOOLS
+                            or tool_name in retrieval_hits.RECORD_TOOLS):
                 # recorded below, once what the model is shown is known; nothing found is still a lookup
                 fetched_data = result.data if result.data is not None else []
             if result.success:
@@ -1521,10 +1522,16 @@ class ExecuteTool(BaseNode[WorkflowState, AgentDependencies, WorkflowResult]):
             # What the tool fetched, item by item, and whether each reached the model.
             if tool_name == "search_internal_docs" and fetched_data is not None:
                 fetched_hits = retrieval_hits.doc_hits(fetched_data)
+            elif tool_name in retrieval_hits.RECORD_TOOLS and fetched_data is not None:
+                fetched_hits = retrieval_hits.record_hits(
+                    fetched_data, ctx.state.tool_result or "", retrieval_hits.RECORD_TOOLS[tool_name])
             elif fetched_data is not None:
                 fetched_hits = retrieval_hits.recall_hits(fetched_data, ctx.state.tool_result or "")
             if fetched_hits is not None:
-                asked = next((str(public_args[k]) for k in ("topic", "query", "url") if public_args.get(k)), str(public_args))
+                asked = next((str(public_args[k]) for k in ("topic", "query", "url") if public_args.get(k)), None)
+                if asked is None:  # list and event tools take filters, not one query
+                    asked = " ".join(f"{k}={v}" for k, v in public_args.items()
+                                     if k not in ("user_id", "group_id") and v not in (None, [], ""))
                 ctx.deps.record_retrieval(f"tool:{tool_name}", asked, fetched_hits)
         
         await ctx.deps.emit_event("tool_result", "ExecuteTool", f"Tool completed: {tool_name}", {

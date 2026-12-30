@@ -248,7 +248,7 @@ classDiagram
 | `user_input`, `response` | The message and the reply. The reply is kept up to 20,000 characters. |
 | `path`, `spans` | Every node visit in order, with start, end and duration. ReAct loops appear as repeated visits. Each span also carries the tokens, LLM time and cost of that visit. |
 | `decisions` | The **named predicate** behind each branch, with its result, the next node and its inputs. Recorded with `AgentDependencies.decide(...)`. |
-| `retrievals` | One record per lookup: what was asked, how many items came back (`total`), and the items in the order they came back, each with its `rank` (1 is first), `score` where there is one, and `used_in_prompt`. Covers the automatic lookups (`semantic_search`, `graph_suggestions`, `entity_lookup`, `intent_memory`, `plan_entity_lookup`, `home_area`) and every tool that fetches text (`tool:recall_about_topic`, `tool:recall_from_period`, `tool:web_search`, `tool:read_webpage`, `tool:search_internal_docs`, `tool:read_journal`, `tool:search_cookbook`, `tool:search_web`). A lookup that found nothing is recorded with no items; a tool that failed is not. At most 25 items per lookup are kept, 600 characters each. See [What was fetched, item by item](#what-was-fetched-item-by-item). |
+| `retrievals` | One record per lookup: what was asked, how many items came back (`total`), and the items in the order they came back, each with its `rank` (1 is first), `score` where there is one, and `used_in_prompt`. Covers the automatic lookups (`semantic_search`, `graph_suggestions`, `entity_lookup`, `intent_memory`, `plan_entity_lookup`, `home_area`) and every tool that fetches text (`tool:recall_about_topic`, `tool:recall_from_period`, `tool:web_search`, `tool:read_webpage`, `tool:search_internal_docs`, `tool:read_journal`, `tool:search_cookbook`, `tool:search_web`, the memory lists `tool:list_entities` / `tool:list_known_people` / `tool:list_pets` / `tool:list_locations` / `tool:get_user_preferences`, `tool:get_upcoming_events`, `tool:get_houston_events`, `tool:recall_group_topic`, and the graph explorer's `tool:search_nodes`, `tool:get_node` and `tool:traverse`). A lookup that found nothing is recorded with no items; a tool that failed is not. At most 25 items per lookup are kept, 600 characters each. See [What was fetched, item by item](#what-was-fetched-item-by-item). |
 | `tool_calls` | Tool name, arguments, result, success and duration. A result is kept up to 4,000 characters. |
 | `steps` | Loop engine only: the turn as ordered, readable steps (model calls, tool calls, how it ended, the memory step). These are the same records the chat's Workflow Trace panel is sent while the turn runs, and what it gets back after a reload. Built in `telemetry/steps.py`; see the [README's chat loop section](../README.md#chat-loop-engine). |
 | `llm_calls` | Per model request: agent, model, input/output/cached tokens, duration, cost, a preview of the prompt and output, and `role` (`system` or `judge`). |
@@ -289,12 +289,19 @@ How `used_in_prompt` is decided, per path:
 | Web page read | The page became a passage |
 | Internal docs | On the loop the first three sections; on the state machine all of them |
 | Cookbook and recipe web search | The recipe was in the list shown (the first 8 cookbook matches) |
+| Memory lists, calendar and public events | The record's name or title appears in the text the tool returned, after clipping |
+| Graph explorer | The node was in the lines listed: the first `limit` matches of a search, the links shown when a node is opened, the nodes a walk returned. `total` is how many matched, which can be more than the 25 kept |
 
 Review shows the lookups under each turn as "Looked up": the count found, the count shown to the
 model, and each item with its rank, its score and a "shown to the model" or "not shown" mark.
 
-Not recorded yet: the graph explorer's tools, the research lanes, group recall and the events
-tools. Their results are still in `tool_calls`, as text.
+Not recorded, on purpose:
+
+- **Research runs.** A run keeps its own record in the research tables: every source with an id,
+  and every finding tied to the source it came from. A run is not stored as a turn, so it does
+  not appear in Review; making it reviewable is a separate change.
+- **Tools that compute instead of fetch:** `find_path`, `graph_summary`, `summarize_user_knowledge`,
+  the calculator, the map. Their output is in `tool_calls`.
 
 ### The two engines leave different traces
 

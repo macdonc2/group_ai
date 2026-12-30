@@ -32,6 +32,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import UsageLimits
 
 from agent_system.adapters.outbound.prompts.graph import AGENT as INSTRUCTIONS
+from agent_system.adapters.outbound.telemetry import retrieval_hits
 from agent_system.application.services.graph_explorer import (
     MAX_DEPTH,
     MAX_PATH_HOPS,
@@ -80,6 +81,7 @@ class GraphDeps:
     snapshot: GraphSnapshot
     selected_id: str | None = None
     steps: list[dict[str, Any]] = field(default_factory=list)
+    lookups: list[dict[str, Any]] = field(default_factory=list)  # what each lookup tool found, for the trace
     seen: list[str] = field(default_factory=list)  # node ids surfaced by tools, in order
 
     def note(self, *nodes: GraphNode) -> None:
@@ -100,6 +102,7 @@ class GraphAskResult:
     input_tokens: int = 0
     output_tokens: int = 0
     duration_ms: float = 0.0
+    lookups: list[dict[str, Any]] = field(default_factory=list)  # for the trace; not part of the response
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -163,7 +166,12 @@ def _missing(ref: str) -> str:
     return f"No node with handle {ref!r}. Use search_nodes to find the node and its handle."
 
 
-def _record(ctx: RunContext[GraphDeps], tool: str, args: dict[str, Any], result: str, started: float) -> str:
+def _record(ctx: RunContext[GraphDeps], tool: str, args: dict[str, Any], result: str, started: float, *,
+            fetched: tuple[str, list[dict[str, Any]], int] | None = None) -> str:
+    """Record a finished tool call. `fetched` is `(what was asked, items, how many matched)` for
+    a tool that looked nodes up; the caller copies these onto the turn's trace as retrievals."""
+    if fetched is not None:
+        ctx.deps.lookups.append({"tool": tool, "query": fetched[0], "hits": fetched[1], "total": fetched[2]})
     ctx.deps.steps.append({
         "tool": tool,
         "args": {k: v for k, v in args.items() if v not in (None, [], "")},
@@ -207,7 +215,8 @@ def search_nodes(
     if not hits:
         scope = f" of type {sorted(types)}" if types else ""
         return _record(ctx, "search_nodes", args,
-                       f"No nodes{scope} match {query!r}. Try a shorter or different keyword, or drop node_types.", started)
+                       f"No nodes{scope} match {query!r}. Try a shorter or different keyword, or drop node_types.", started,
+                       fetched=(query, [], 0))
     shown = hits[:limit]
     ctx.deps.note(*(n for n, _ in shown))
     lines = [f"{len(hits)} match(es), showing {len(shown)}:"]
@@ -217,7 +226,8 @@ def search_nodes(
         lines.append(f"{_line(snap, node)} · {snap.degree(node.id)} link(s)" + (f" · {extra}" if extra else ""))
     if len(hits) > len(shown):
         lines.append(f"({len(hits) - len(shown)} more not shown; add node_types or a more specific query.)")
-    return _record(ctx, "search_nodes", args, "\n".join(lines), started)
+    return _record(ctx, "search_nodes", args, "\n".join(lines), started, fetched=(
+        query, retrieval_hits.graph_node_hits([(n, s, "") for n, s in hits[:25]], len(shown)), len(hits)))
 
 
 @graph_agent.tool
@@ -234,7 +244,7 @@ def get_node(ctx: RunContext[GraphDeps], node: str) -> str:
     snap = ctx.deps.snapshot
     found = snap.resolve(node)
     if not found:
-        return _record(ctx, "get_node", {"node": node}, _missing(node), started)
+        return _record(ctx, "get_node", {"node": node}, _missing(node), started, fetched=(node, [], 0))
     hops = snap.hops(found.id)
     ctx.deps.note(found, *(snap.node(h.other) for h in hops[:_MAX_LINKS_SHOWN]))  # type: ignore[misc]
     lines = [f"{_line(snap, found)} · {len(hops)} link(s)"]
@@ -245,7 +255,11 @@ def get_node(ctx: RunContext[GraphDeps], node: str) -> str:
         lines.append("  " + _hop_text(snap, hop))
     if len(hops) > _MAX_LINKS_SHOWN:
         lines.append(f"  ({len(hops) - _MAX_LINKS_SHOWN} more links; use traverse with edge_types or node_types to narrow.)")
-    return _record(ctx, "get_node", {"node": node}, "\n".join(lines), started)
+    opened = [(found, None, json.dumps(props, ensure_ascii=False, default=str) if props else "")]
+    linked = [(snap.node(h.other), None, _hop_text(snap, h)) for h in hops]
+    return _record(ctx, "get_node", {"node": node}, "\n".join(lines), started, fetched=(
+        found.label, retrieval_hits.graph_node_hits([*opened, *linked[:24]], 1 + min(len(hops), _MAX_LINKS_SHOWN)),
+        1 + len(hops)))
 
 
 @graph_agent.tool
@@ -299,7 +313,10 @@ def traverse(
         lines.append(f"hop {dist}: {_line(snap, node)} (via {snap.handle(via)} {arrow})")
     if cut:
         lines.append(f"({cut} more not shown; narrow with edge_types or node_types.)")
-    return _record(ctx, "traverse", args, "\n".join(lines), started)
+    return _record(ctx, "traverse", args, "\n".join(lines), started, fetched=(
+        f"{origin.label}, {depth} hop(s)",
+        retrieval_hits.graph_node_hits([(n, None, f"hop {d}: {_hop_text(snap, h)}") for n, d, h in found], len(found)),
+        len(found) + cut))
 
 
 @graph_agent.tool
@@ -399,7 +416,7 @@ async def ask_graph(
     def partial(stopped: StopReason, message: str) -> GraphAskResult:
         return GraphAskResult(
             answer=message, highlight_node_ids=deps.seen[-MAX_HIGHLIGHT:], node_types=[], edge_types=[],
-            steps=deps.steps, stopped=stopped, requests=len(deps.steps),
+            steps=deps.steps, lookups=deps.lookups, stopped=stopped, requests=len(deps.steps),
             duration_ms=(time.perf_counter() - started) * 1000,
         )
 
@@ -427,7 +444,7 @@ async def ask_graph(
         usage = usage()
     return GraphAskResult(
         answer=result.output.answer.strip(), highlight_node_ids=ids, node_types=node_types, edge_types=edge_types,
-        steps=deps.steps, stopped="answered", requests=usage.requests,
+        steps=deps.steps, lookups=deps.lookups, stopped="answered", requests=usage.requests,
         input_tokens=usage.input_tokens or 0, output_tokens=usage.output_tokens or 0,
         duration_ms=(time.perf_counter() - started) * 1000,
     )

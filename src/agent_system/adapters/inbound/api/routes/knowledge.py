@@ -164,6 +164,8 @@ async def ask_knowledge_graph(
         )
     for step in result.steps:
         trace.add_tool_call(step["tool"], step["args"], step["summary"], True, step["duration_ms"])
+    for found in result.lookups:  # what each lookup returned, item by item
+        trace.add_retrieval(f"tool:{found['tool']}", found["query"], found["hits"], total=found["total"])
     trace.finish(response=result.answer, error=None if result.stopped == "answered" else result.stopped)
     await save_turn_trace(
         trace, user_id=current_user_id, conversation_id="graph-explorer", source="graph", session=session,
