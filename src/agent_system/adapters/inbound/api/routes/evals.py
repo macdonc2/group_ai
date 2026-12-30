@@ -22,6 +22,8 @@ from agent_system.adapters.outbound.persistence import (
     EvalHumanLabelModel,
     EvalRunModel,
     FailureModeModel,
+    ReviewDiagnosisModel,
+    ReviewMarkModel,
     ReviewNoteEmbeddingModel,
     TraceReviewModel,
     TurnCheckModel,
@@ -372,18 +374,37 @@ async def get_trace(trace_id: str, token: RequireSuperuser, session: SessionDep)
 # ---------------------------------------------------------------------------
 
 
+class DiagnosisIn(BaseModel):
+    """The drill-down on a failed multi-turn conversation (see `trace_review.clean_diagnosis`)."""
+
+    cannot_tell: bool = False  # the reader could not say which turn went wrong first
+    kind: Literal["single_turn", "anchoring", "truncation", "instruction_drift", "memory_across_sessions",
+                  "unknown"] | None = None
+    decided_by: Literal["reading", "replay"] = "reading"
+
+
 class ReviewIn(BaseModel):
-    """`passed: null` with no note and no failure modes removes the review."""
+    """`passed: null` with no note, failure modes, tags or criteria removes the review.
+
+    `tags`, `criteria` and `diagnosis` left out (null) mean "leave what is stored": the list
+    views save a verdict and a note without knowing about them.
+    """
 
     passed: bool | None = None
     note: str = Field(default="", max_length=4000)
     failure_modes: list[str] = Field(default_factory=list, max_length=8)
     first_bad_trace_id: str | None = Field(default=None, max_length=36)  # the first turn that went wrong
+    tags: list[str] | None = Field(default=None, max_length=4)
+    criteria: dict[str, Literal["pass", "fail"]] | None = Field(default=None, max_length=32)
+    diagnosis: DiagnosisIn | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> ReviewIn:
-        from agent_system.evals.trace_review import normalise_modes
+        from agent_system.evals.trace_review import REVIEW_TAGS, normalise_modes
 
+        unknown = sorted({str(t).strip().lower() for t in self.tags or []} - set(REVIEW_TAGS))
+        if unknown:
+            raise ValueError(f"unknown tag: {', '.join(unknown)}")
         self.note = self.note.strip()
         self.failure_modes = normalise_modes(self.failure_modes)
         if self.passed is True and self.failure_modes:
@@ -394,7 +415,8 @@ class ReviewIn(BaseModel):
 
     @property
     def empty(self) -> bool:
-        return self.passed is None and not self.note and not self.failure_modes
+        return (self.passed is None and not self.note and not self.failure_modes
+                and not self.tags and not self.criteria)
 
 
 class ModeRename(BaseModel):
@@ -402,12 +424,40 @@ class ModeRename(BaseModel):
     new: str = Field(min_length=1, max_length=60)
 
 
-def _review_out(row: Any) -> dict[str, Any] | None:
+def _criteria_of(row: Any, mark: Any) -> dict[str, str]:
+    """The per-criterion verdicts as they stand now. The failure-mode chips can change without
+    the stored verdicts (a mode renamed or removed from the summary), so the two are
+    reconciled on every read, chips winning."""
+    from agent_system.evals.trace_review import reconcile_criteria
+
+    return reconcile_criteria(row.passed, list(row.failure_modes or []), None,
+                              stored=dict(mark.criteria or {}) if mark is not None else {})[1]
+
+
+def _review_out(row: Any, mark: Any = None, diagnosis: Any = None) -> dict[str, Any] | None:
     if row is None:
         return None
+    from agent_system.evals.trace_review import clean_tags
+
     return {"passed": row.passed, "note": row.note, "failure_modes": list(row.failure_modes or []),
             "first_bad_trace_id": getattr(row, "first_bad_trace_id", None),
+            "tags": clean_tags(row.passed, mark.tags if mark is not None else []),
+            "criteria": _criteria_of(row, mark),
+            "diagnosis": ({"cannot_tell": bool(diagnosis.cannot_tell), "kind": diagnosis.kind,
+                           "decided_by": diagnosis.decided_by}
+                          if diagnosis is not None and row.passed is False else None),
             "updated_at": row.updated_at.isoformat() if row.updated_at else None}
+
+
+async def _review_extras(session: Any, user_id: str, unit_id: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The caller's tags and criterion verdicts, and their drill-downs, each keyed by unit id."""
+    marks = select(ReviewMarkModel).where(ReviewMarkModel.user_id == user_id)
+    diagnoses = select(ReviewDiagnosisModel).where(ReviewDiagnosisModel.user_id == user_id)
+    if unit_id is not None:
+        marks = marks.where(ReviewMarkModel.unit_id == unit_id)
+        diagnoses = diagnoses.where(ReviewDiagnosisModel.unit_id == unit_id)
+    return ({m.unit_id: m for m in (await session.execute(marks)).scalars()},
+            {d.unit_id: d for d in (await session.execute(diagnoses)).scalars()})
 
 
 async def _reviewed_conversations(session: Any, user_id: str) -> set[tuple[str, str]]:
@@ -522,6 +572,7 @@ async def review_queue(
         entry["trace_ids"].append(row.id)
         entry["last_at"] = max(entry["last_at"], row.created_at)
     reviews = await _reviews_by_unit(session, token.user_id)
+    marks, diagnoses = await _review_extras(session, token.user_id)
     wanted_mode = normalise_mode(mode) if mode else None
     all_ids = [tid for u in units.values() for tid in u["trace_ids"]]
     stored_flags: dict[str, list[str]] = {}
@@ -577,7 +628,7 @@ async def review_queue(
                       for t in traces for c in t.get("tool_calls") or []][:24],
             "answer": str((traces[-1].get("response") if traces else "") or "")[:600],
             "cost_usd": round(u["cost_usd"], 6), "last_at": u["last_at"].isoformat() if u["last_at"] else None,
-            "review": _review_out(reviews.get(u["id"])),
+            "review": _review_out(reviews.get(u["id"]), marks.get(u["id"]), diagnoses.get(u["id"])),
         }
 
     return {"total": len(kept), "window_units": len(units), "window_turns": sum(u["turns"] for u in units.values()),
@@ -588,7 +639,14 @@ async def review_queue(
 async def review_summary(token: RequireSuperuser, session: SessionDep) -> dict[str, Any]:
     """Verdict counts, failure modes by frequency, and whether new ones are still turning up.
     Counts are of units: a twelve-turn conversation counts once."""
-    from agent_system.evals.trace_review import SINGLE_TURN_SOURCES, Review, summarise, unit_for
+    from agent_system.evals.trace_review import (
+        SINGLE_TURN_SOURCES,
+        Review,
+        Unit,
+        clean_tags,
+        summarise,
+        unit_for,
+    )
 
     await _carry_over_turn_reviews(session, token.user_id)
     conversations = (await session.execute(
@@ -598,16 +656,40 @@ async def review_summary(token: RequireSuperuser, session: SessionDep) -> dict[s
         .join(TurnTraceModel, TurnTraceModel.id == TraceReviewModel.trace_id)
         .where(TraceReviewModel.user_id == token.user_id, TurnTraceModel.source.in_(SINGLE_TURN_SOURCES))
     )).all()
-    reviews = [Review(passed=r.passed, modes=tuple(r.failure_modes or []), at=r.created_at, source=r.source)
-               for r in conversations]
-    reviews += [Review(passed=r.passed, modes=tuple(r.failure_modes or []), at=r.created_at, source=source)
-                for r, source in turns]
     units_by_source: dict[str, set[str]] = {}
+    turns_in: dict[str, int] = {}  # traced turns per unit, for the split by conversation length
     for trace_id, source, conversation_id in (await session.execute(
             select(TurnTraceModel.id, TurnTraceModel.source, TurnTraceModel.conversation_id)
             .where(TurnTraceModel.user_id == token.user_id))).all():
-        units_by_source.setdefault(source, set()).add(unit_for(source, conversation_id, trace_id).id)
+        unit_id = unit_for(source, conversation_id, trace_id).id
+        units_by_source.setdefault(source, set()).add(unit_id)
+        turns_in[unit_id] = turns_in.get(unit_id, 0) + 1
+    marks, diagnoses = await _review_extras(session, token.user_id)
+
+    def review_of(row: Any, source: str, unit_id: str) -> Review:
+        mark, diagnosis = marks.get(unit_id), diagnoses.get(unit_id)
+        failed = row.passed is False
+        return Review(
+            passed=row.passed, modes=tuple(row.failure_modes or []), at=row.created_at, source=source,
+            # a stored drill-down means the save saw more than one turn, some from before tracing
+            turns=max(turns_in.get(unit_id, 1), 2 if unit_id in diagnoses else 1), tags=tuple(clean_tags(row.passed, mark.tags if mark else [])),
+            criteria=_criteria_of(row, mark), first_bad_marked=bool(getattr(row, "first_bad_trace_id", None)),
+            cannot_tell=bool(diagnosis.cannot_tell) if diagnosis and failed else False,
+            kind=diagnosis.kind if diagnosis and failed else None)
+
+    reviews = [review_of(r, r.source, Unit("conversation", source=r.source, conversation_id=r.conversation_id).id)
+               for r in conversations]
+    reviews += [review_of(r, source, Unit("turn", trace_id=r.trace_id).id) for r, source in turns]
     return summarise(reviews, {source: len(ids) for source, ids in units_by_source.items()})
+
+
+@router.get("/review/rubrics")
+async def review_rubrics(_: RequireSuperuser) -> dict[str, Any]:
+    """The written rules a reviewer applies: the session rule, the tags, and a rubric per
+    criterion, with the kinds a failed multi-turn conversation can be given."""
+    from agent_system.evals.trace_review import FAILURE_KINDS, load_rubrics
+
+    return {**load_rubrics(), "failure_kinds": list(FAILURE_KINDS)}
 
 
 async def _load_unit(session: Any, unit_id: str, user_id: str) -> tuple[Any, list[dict[str, Any]]] | None:
@@ -667,8 +749,10 @@ async def review_unit(token: RequireSuperuser, session: SessionDep, id: str = Qu
     unit, turns = loaded
     from agent_system.evals.search_grounding import check_turns
 
+    marks, diagnoses = await _review_extras(session, token.user_id, unit.id)
     return {"id": unit.id, "kind": unit.kind, "source": unit.source, "conversation_id": unit.conversation_id,
-            "turns": turns, "review": _review_out(await _review_row(session, unit, token.user_id)),
+            "turns": turns, "review": _review_out(await _review_row(session, unit, token.user_id),
+                                                  marks.get(unit.id), diagnoses.get(unit.id)),
             # what the code checks see in this conversation, shown beside the turn they are about
             "checks": [{"check": "search_grounding", "turn": f.turn, "query": f.query, "numbers": list(f.numbers),
                         "names": list(f.names), "failed": f.failed} for f in check_turns(turns)]}
@@ -747,40 +831,76 @@ async def save_review(payload: ReviewIn, token: RequireSuperuser, session: Sessi
     unit, turns = loaded
     if payload.first_bad_trace_id and payload.first_bad_trace_id not in {t["trace_id"] for t in turns}:
         raise HTTPException(status_code=422, detail="That turn is not part of this conversation")
-    row = await _review_row(session, unit, token.user_id)
-    if payload.empty:
-        if row is not None:
-            await session.delete(row)
-        await session.commit()
-        return {"review": None}
-    if row is None:
-        if unit.kind == "turn":
-            row = TraceReviewModel(id=str(uuid.uuid4()), trace_id=unit.trace_id, user_id=token.user_id)
-        else:
-            row = ConversationReviewModel(id=str(uuid.uuid4()), user_id=token.user_id, source=unit.source,
-                                          conversation_id=unit.conversation_id)
-        session.add(row)
+    from agent_system.evals.trace_review import clean_diagnosis, clean_tags, reconcile_criteria
 
-    def fill(target: Any) -> None:
-        target.passed, target.note, target.failure_modes = payload.passed, payload.note, payload.failure_modes
+    async def apply() -> Any:
+        """Write the review and what hangs off it. Returns (review row, mark, diagnosis), all
+        None when the review was removed."""
+        row = await _review_row(session, unit, token.user_id)
+        marks, diagnoses = await _review_extras(session, token.user_id, unit.id)
+        mark, diagnosis = marks.get(unit.id), diagnoses.get(unit.id)
+        if payload.empty:
+            for gone in (row, mark, diagnosis):
+                if gone is not None:
+                    await session.delete(gone)
+            return None, None, None
+        was_failed = row is not None and row.passed is False  # only then can a chip have been removed
+        if row is None:
+            if unit.kind == "turn":
+                row = TraceReviewModel(id=str(uuid.uuid4()), trace_id=unit.trace_id, user_id=token.user_id)
+            else:
+                row = ConversationReviewModel(id=str(uuid.uuid4()), user_id=token.user_id, source=unit.source,
+                                              conversation_id=unit.conversation_id)
+            session.add(row)
+        modes, criteria = reconcile_criteria(payload.passed, payload.failure_modes, payload.criteria,
+                                             stored=dict(mark.criteria or {}) if mark is not None else {},
+                                             was_failed=was_failed)
+        row.passed, row.note, row.failure_modes = payload.passed, payload.note, modes
         if unit.kind == "conversation":
-            target.first_bad_trace_id = payload.first_bad_trace_id
+            row.first_bad_trace_id = payload.first_bad_trace_id
 
-    fill(row)
+        tags = clean_tags(payload.passed, payload.tags if payload.tags is not None else (mark.tags if mark else []))
+        if tags or criteria:
+            if mark is None:
+                mark = ReviewMarkModel(id=str(uuid.uuid4()), user_id=token.user_id, unit_id=unit.id)
+                session.add(mark)
+            mark.tags, mark.criteria = tags, criteria
+        elif mark is not None:
+            await session.delete(mark)
+            mark = None
+
+        sent = payload.diagnosis
+        wanted = clean_diagnosis(
+            payload.passed, len(turns) if unit.kind == "conversation" else 1, payload.first_bad_trace_id,
+            cannot_tell=sent.cannot_tell if sent else bool(diagnosis and diagnosis.cannot_tell),
+            kind=sent.kind if sent else (diagnosis.kind if diagnosis else None),
+            decided_by=sent.decided_by if sent else (diagnosis.decided_by if diagnosis else "reading"))
+        if wanted is None:
+            if diagnosis is not None:
+                await session.delete(diagnosis)
+            diagnosis = None
+        else:
+            if diagnosis is None:
+                diagnosis = ReviewDiagnosisModel(id=str(uuid.uuid4()), user_id=token.user_id, unit_id=unit.id)
+                session.add(diagnosis)
+            diagnosis.cannot_tell, diagnosis.kind, diagnosis.decided_by = (
+                wanted["cannot_tell"], wanted["kind"], wanted["decided_by"])
+        return row, mark, diagnosis
+
+    row, mark, diagnosis = await apply()
     try:
         await session.commit()
     except IntegrityError:
         # Two saves of a unit with no review yet arrived together (a note saved as the box loses
-        # focus, and a verdict clicked at once): the other one created the row first. Apply this
-        # save to that row, so the later request wins as it would have a moment later.
+        # focus, and a verdict clicked at once): the other one created the rows first. Apply this
+        # save to those rows, so the later request wins as it would have a moment later.
         await session.rollback()
-        row = await _review_row(session, unit, token.user_id)
-        if row is None:
-            raise
-        fill(row)
+        row, mark, diagnosis = await apply()
         await session.commit()
+    if row is None:
+        return {"review": None}
     await session.refresh(row)
-    return {"review": _review_out(row)}
+    return {"review": _review_out(row, mark, diagnosis)}
 
 
 @router.post("/review/modes/rename")

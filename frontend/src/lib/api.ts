@@ -22,6 +22,8 @@ import type {
   EvalCaseDetail,
   ReviewOrder,
   ReviewQueue,
+  ReviewRubrics,
+  ReviewSaveBody,
   NoteClusters,
   ReviewNotes,
   ReviewShow,
@@ -658,7 +660,8 @@ export const api = {
     },
     reviewSummary: () => fetchApi<ReviewSummary>('/evals/review/summary'),
     reviewUnit: (id: string) => fetchApi<ReviewUnit>(`/evals/review/unit?id=${encodeURIComponent(id)}`),
-    saveReview: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }) =>
+    reviewRubrics: () => fetchApi<ReviewRubrics>('/evals/review/rubrics'),
+    saveReview: (id: string, body: ReviewSaveBody) =>
       fetchApi<{ review: TraceReview | null }>(`/evals/review/unit?id=${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
     draftCase: (id: string) => fetchApi<DraftCase>(`/evals/review/unit/case?id=${encodeURIComponent(id)}`),
     reviewChecks: (mode: string) => fetchApi<CheckAgreement>(`/evals/review/checks?mode=${encodeURIComponent(mode)}`),

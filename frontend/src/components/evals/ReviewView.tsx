@@ -5,10 +5,30 @@ import { AlertTriangle, ArrowLeft, Check, Loader2, Pencil, Plus, X } from 'lucid
 import { cn, formatTimestamp } from '../../lib/utils';
 import { useReviewStore } from '../../stores/reviewStore';
 import { api } from '../../lib/api';
-import type { CheckAgreement, DraftCase, ReviewCheck, ReviewSummary, ReviewTurn, ReviewUnit, TraceReview, TurnTrace } from '../../types';
+import type {
+  CheckAgreement, CriterionVerdict, DraftCase, FailureKind, ReviewCheck, ReviewRubrics, ReviewSummary, ReviewTurn, ReviewUnit,
+  Rubric, TraceReview, TurnTrace,
+} from '../../types';
 import { TraceViewer } from './TraceViewer';
 import { GroupingBoard, OpenCodingTable, RecodeGrid, StepTabs } from './ErrorAnalysis';
 import { fmtMs, fmtUsd } from './treeModel';
+
+/** The tags a review can carry, used until the rubrics have loaded. Each goes with one verdict. */
+const FALLBACK_TAGS: ReviewRubrics['tags'] = [
+  { name: 'needed_correction', applies_to: 'pass', meaning: 'The person had to correct the assistant once, and it then got them what they wanted.' },
+  { name: 'not_the_model', applies_to: 'fail', meaning: 'An outage, a crash, a display bug or running out of credits.' },
+];
+const TAG_LABELS: Record<string, string> = { needed_correction: 'Needed one correction', not_the_model: 'Not the model: outage or bug' };
+
+/** Why a multi-turn conversation failed, in the reader's words. The keys are what is stored. */
+const KIND_LABELS: Record<FailureKind, string> = {
+  single_turn: 'Single-turn problem: it would fail with no history',
+  anchoring: 'Held on to an earlier answer',
+  truncation: 'Could not see the earlier turn',
+  instruction_drift: 'Stopped following its instructions',
+  memory_across_sessions: 'Memory from another conversation',
+  unknown: 'Read it, and cannot say',
+};
 
 /** Trace review: read one real conversation whole, write what went wrong, name it. No model is involved. */
 export function ReviewView() {
@@ -36,6 +56,7 @@ export function ReviewView() {
 /** One conversation and its review form. They share which turn went wrong, so it lives here. */
 function ReviewDetail({ detail, known }: { detail: ReviewUnit; known: string[] }) {
   const select = useReviewStore((s) => s.select);
+  const rubrics = useReviewStore((s) => s.rubrics);
   const [passed, setPassed] = useState<boolean | null>(detail.review?.passed ?? null);
   const [firstBad, setFirstBad] = useState<string | null>(detail.review?.first_bad_trace_id ?? null);
   const multi = detail.kind === 'conversation' && detail.turns.length > 1;
@@ -77,6 +98,8 @@ function ReviewDetail({ detail, known }: { detail: ReviewUnit; known: string[] }
       <div className="lg:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-700 overflow-y-auto">
         <ReviewForm
           review={detail.review}
+          rubrics={rubrics}
+          addOn={rubrics?.session.add_ons[detail.source] ?? null}
           known={known}
           passed={passed}
           setPassed={(v) => { setPassed(v); if (v !== false) setFirstBad(null); }}
@@ -121,6 +144,14 @@ function TurnCard({ turn, index, numbered, checks, isFirstBad, onMarkBad }: {
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
           <span>The turn ended with an error: <span className="font-mono">{trace.error}</span></span>
         </div>
+      )}
+      {trace?.history && (trace.history.omitted > 0 || trace.history.clipped > 0) && (
+        <p className="rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-900 dark:text-amber-100">
+          {trace.history.omitted > 0 && (
+            <>The model could not see {trace.history.omitted} earlier {trace.history.omitted === 1 ? 'message' : 'messages'} of this conversation on this turn ({trace.history.shown} shown). </>
+          )}
+          {trace.history.clipped > 0 && <>{trace.history.clipped} long {trace.history.clipped === 1 ? 'message was' : 'messages were'} cut short.</>}
+        </p>
       )}
       <Block title="Asked">
         <p className="whitespace-pre-wrap">{turn.user || <span className="text-slate-400">(nothing recorded)</span>}</p>
@@ -318,8 +349,51 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function ReviewForm({ review, known, passed, setPassed, firstBad, firstBadLabel, askForTurn, unitLabel }: {
+function RuleList({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <div className="font-semibold">{title}</div>
+      <ul className="list-disc pl-4 space-y-0.5">
+        {items.map((item, i) => <li key={i}>{item}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+/** A written rule, folded away until the reader wants it. */
+function RubricDetails({ label, rubric, children }: { label: string; rubric: Rubric; children?: React.ReactNode }) {
+  return (
+    <details className="rounded border border-slate-200 dark:border-slate-700 text-xs">
+      <summary className="cursor-pointer px-2 py-1.5 text-slate-600 dark:text-slate-300">{label}</summary>
+      <div className="px-2 pb-2 space-y-2 leading-snug text-slate-700 dark:text-slate-200">
+        <RuleList title="Pass when" items={rubric.pass_when} />
+        <RuleList title="Fail when" items={rubric.fail_when} />
+        <RuleList title="Decision rules" items={rubric.decision_rules} />
+        <p><span className="font-semibold">Tiebreaker.</span> {rubric.tiebreaker}</p>
+        {children}
+        <div>
+          <div className="font-semibold">Examples (made up)</div>
+          <ul className="space-y-1">
+            {rubric.examples.map((example, i) => (
+              <li key={i}>
+                <span className={cn('font-semibold', example.verdict === 'pass' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400')}>
+                  {example.verdict === 'pass' ? 'Pass' : 'Fail'}.
+                </span>{' '}
+                {example.case} <span className="text-slate-500">{example.why}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function ReviewForm({ review, rubrics, addOn, known, passed, setPassed, firstBad, firstBadLabel, askForTurn, unitLabel }: {
   review: TraceReview | null;
+  rubrics: ReviewRubrics | null;
+  addOn: string | null; // the extra line of the session rule for this feature (journal, group)
   known: string[];
   passed: boolean | null;
   setPassed: (v: boolean | null) => void;
@@ -333,14 +407,47 @@ function ReviewForm({ review, known, passed, setPassed, firstBad, firstBadLabel,
   const [modes, setModes] = useState<string[]>(review?.failure_modes ?? []);
   const [draft, setDraft] = useState('');
   const [saved, setSaved] = useState(false);
+  const [tags, setTags] = useState<string[]>(review?.tags ?? []);
+  const [criteria, setCriteria] = useState<Record<string, CriterionVerdict>>(review?.criteria ?? {});
+  const [cannotTell, setCannotTell] = useState(review?.diagnosis?.cannot_tell ?? false);
+  const [kind, setKind] = useState<FailureKind | ''>(review?.diagnosis?.kind ?? '');
+  const criterionNames = (rubrics?.criteria ?? []).map((c) => c.name);
+  const tagChoices = (rubrics?.tags ?? FALLBACK_TAGS).filter((t) => passed !== null && t.applies_to === (passed ? 'pass' : 'fail'));
 
   const clean = (name: string) => name.toLowerCase().split(/\s+/).filter(Boolean).join(' ').slice(0, 60);
   const toggle = (name: string) => {
     const mode = clean(name);
     if (!mode) return;
     setSaved(false);
+    const has = modes.includes(mode);
     setModes((cur) => (cur.includes(mode) ? cur.filter((m) => m !== mode) : [...cur, mode].slice(0, 8)));
+    if (criterionNames.includes(mode)) {
+      // a chip for a criterion is that criterion failing; removing the chip withdraws the verdict
+      setCriteria((cur) => {
+        const next = { ...cur };
+        if (has) delete next[mode];
+        else next[mode] = 'fail';
+        return next;
+      });
+    }
     if (passed === true) setPassed(false); // naming a failure mode means the turn failed
+  };
+  /** A verdict on one criterion, apart from the conversation's. Clicking the set one clears it. */
+  const setCriterion = (name: string, verdict: CriterionVerdict) => {
+    setSaved(false);
+    const next = criteria[name] === verdict ? null : verdict;
+    setCriteria((cur) => {
+      const out = { ...cur };
+      if (next) out[name] = next;
+      else delete out[name];
+      return out;
+    });
+    // on a failed conversation, a failed criterion is also one of its failure modes
+    if (passed === false) setModes((cur) => (next === 'fail' ? (cur.includes(name) ? cur : [...cur, name].slice(0, 8)) : cur.filter((m) => m !== name)));
+  };
+  const toggleTag = (name: string) => {
+    setSaved(false);
+    setTags((cur) => (cur.includes(name) ? cur.filter((t) => t !== name) : [...cur, name]));
   };
   const addDraft = () => {
     if (!clean(draft)) return;
@@ -350,7 +457,11 @@ function ReviewForm({ review, known, passed, setPassed, firstBad, firstBadLabel,
   const submit = async (thenNext: boolean) => {
     const pending = clean(draft);
     const all = pending && !modes.includes(pending) ? [...modes, pending] : modes;
-    const ok = await save({ passed, note, failure_modes: passed === true ? [] : all, first_bad_trace_id: passed === false ? firstBad : null }, thenNext);
+    const ok = await save({
+      passed, note, failure_modes: passed === true ? [] : all, first_bad_trace_id: passed === false ? firstBad : null,
+      tags: tagChoices.map((t) => t.name).filter((t) => tags.includes(t)), criteria,
+      diagnosis: { cannot_tell: cannotTell && !firstBad, kind: kind || null, decided_by: review?.diagnosis?.decided_by ?? 'reading' },
+    }, thenNext);
     if (ok && !thenNext) setSaved(true);
   };
   const suggestions = known.filter((m) => !modes.includes(m));
@@ -388,21 +499,95 @@ function ReviewForm({ review, known, passed, setPassed, firstBad, firstBadLabel,
           <button
             type="button"
             aria-pressed={passed === false}
-            onClick={() => { setPassed(passed === false ? null : false); setSaved(false); }}
+            onClick={() => {
+              if (passed !== false) {
+                const failedCriteria = criterionNames.filter((name) => criteria[name] === 'fail');
+                setModes((cur) => [...cur, ...failedCriteria.filter((name) => !cur.includes(name))].slice(0, 8));
+              }
+              setPassed(passed === false ? null : false);
+              setSaved(false);
+            }}
             className={cn('rounded border px-3 py-2 font-medium inline-flex items-center justify-center gap-1.5',
               passed === false ? 'border-red-600 bg-red-600 text-white' : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800')}
           >
             <X size={15} /> Fail
           </button>
         </div>
+        {rubrics && (
+          <div className="mt-2">
+            <RubricDetails label={`The rule: ${rubrics.session.question}`} rubric={rubrics.session}>
+              <p><span className="font-semibold">No verdict when.</span> {rubrics.session.unjudged_when}</p>
+              {addOn && <p><span className="font-semibold">For this feature.</span> {addOn}</p>}
+            </RubricDetails>
+          </div>
+        )}
+        {tagChoices.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {tagChoices.map((tag) => (
+              <button key={tag.name} type="button" aria-pressed={tags.includes(tag.name)} title={tag.meaning} onClick={() => toggleTag(tag.name)}
+                className={cn('rounded-full border px-2.5 py-1 text-xs', tags.includes(tag.name)
+                  ? 'border-slate-700 bg-slate-700 text-white dark:border-slate-200 dark:bg-slate-200 dark:text-slate-900'
+                  : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800')}>
+                {TAG_LABELS[tag.name] ?? tag.name}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {askForTurn && passed === false && (
-        <p className={cn('rounded border px-2 py-1.5 text-xs', firstBadLabel ? 'border-red-300 dark:border-red-800 text-red-800 dark:text-red-200' : 'border-dashed border-slate-300 dark:border-slate-600 text-slate-500')}>
-          {firstBadLabel
-            ? `First went wrong at ${firstBadLabel}. That turn is the one to keep as a regression case.`
-            : 'Which turn went wrong first? Mark it on the left with "Went wrong here first".'}
-        </p>
+        <div className="space-y-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Where and why it went wrong</span>
+          <p className={cn('rounded border px-2 py-1.5 text-xs', firstBadLabel ? 'border-red-300 dark:border-red-800 text-red-800 dark:text-red-200' : 'border-dashed border-slate-300 dark:border-slate-600 text-slate-500')}>
+            {firstBadLabel
+              ? `First went wrong at ${firstBadLabel}. That turn is the one to keep as a regression case.`
+              : 'Which turn went wrong first? Mark it on the left with "Went wrong here first".'}
+          </p>
+          {!firstBadLabel && (
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={cannotTell} onChange={(e) => { setCannotTell(e.target.checked); setSaved(false); }} />
+              I cannot tell which turn went wrong first
+            </label>
+          )}
+          <label className="block text-xs">
+            <span className="text-slate-600 dark:text-slate-300">What kind of failure was it?</span>
+            <select value={kind} onChange={(e) => { setKind(e.target.value as FailureKind | ''); setSaved(false); }}
+              className="mt-1 w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1">
+              <option value="">Not decided yet</option>
+              {(rubrics?.failure_kinds ?? (Object.keys(KIND_LABELS) as FailureKind[])).map((k) => (
+                <option key={k} value={k}>{KIND_LABELS[k] ?? k}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
+      {rubrics && rubrics.criteria.length > 0 && (
+        <div>
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Criteria with a written rule</span>
+          <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+            Judge each one on its own, where it applies. A {unitLabel} can pass while one of these fails.
+          </p>
+          <div className="mt-2 space-y-2">
+            {rubrics.criteria.map((criterion) => (
+              <div key={criterion.name} className="rounded border border-slate-200 dark:border-slate-700 p-2 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="flex-1 min-w-0 truncate font-mono text-xs" title={criterion.name}>{criterion.name}</span>
+                  {(['pass', 'fail'] as const).map((verdict) => (
+                    <button key={verdict} type="button" aria-pressed={criteria[criterion.name] === verdict}
+                      aria-label={`${criterion.name}: ${verdict}`} onClick={() => setCriterion(criterion.name, verdict)}
+                      className={cn('rounded border px-2 py-0.5 text-xs', criteria[criterion.name] === verdict
+                        ? (verdict === 'pass' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-red-600 bg-red-600 text-white')
+                        : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800')}>
+                      {verdict === 'pass' ? 'Pass' : 'Fail'}
+                    </button>
+                  ))}
+                </div>
+                <RubricDetails label={criterion.question} rubric={criterion} />
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
       {passed !== true && (
@@ -482,8 +667,11 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <Tile label="Reviewed" value={`${summary.reviewed}`} sub={`of ${traces} conversations`} />
-          <Tile label="Passed" value={`${summary.passed}`} />
-          <Tile label="Failed" value={`${summary.failed}`} sub={summary.failed_without_mode ? `${summary.failed_without_mode} not yet named` : undefined} />
+          <Tile label="Passed" value={`${summary.passed}`} sub={summary.tags?.needed_correction ? `${summary.tags.needed_correction} needed a correction` : undefined} />
+          <Tile label="Failed" value={`${summary.failed}`} sub={[
+            summary.failed_without_mode ? `${summary.failed_without_mode} not yet named` : '',
+            summary.tags?.not_the_model ? `${summary.tags.not_the_model} not the model` : '',
+          ].filter(Boolean).join(' · ') || undefined} />
           <Tile label="Note only" value={`${summary.undecided}`} sub="no verdict yet" />
         </div>
 
@@ -543,6 +731,97 @@ function SummaryPanel({ summary }: { summary: ReviewSummary | null }) {
             <p className="text-[11px] text-slate-400 mt-1 leading-snug">
               The percentage is the share of failed conversations that carry the name; one can carry several. Renaming onto
               an existing name merges the two.
+            </p>
+          </div>
+        )}
+
+        {summary.by_length && summary.reviewed > 0 && (
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">By conversation length</h3>
+            <div className="rounded border border-slate-200 dark:border-slate-700 overflow-x-auto">
+              <table className="w-full text-xs tabular-nums">
+                <thead>
+                  <tr className="text-left text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                    <th className="px-3 py-1.5 font-medium">Turns</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Reviewed</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Passed</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Failed</th>
+                    <th className="px-3 py-1.5 font-medium text-right">No verdict</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Pass rate (95% interval)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                  {summary.by_length.map((row) => (
+                    <tr key={row.turns}>
+                      <td className="px-3 py-1.5 font-medium">{row.turns}</td>
+                      <td className="px-3 py-1.5 text-right">{row.reviewed}</td>
+                      <td className="px-3 py-1.5 text-right">{row.passed}</td>
+                      <td className="px-3 py-1.5 text-right">{row.failed}</td>
+                      <td className="px-3 py-1.5 text-right">{row.undecided}</td>
+                      <td className="px-3 py-1.5 text-right">
+                        {row.pass_rate == null
+                          ? <span className="text-slate-400">{row.reviewed === 0 ? 'none read' : 'too few'}</span>
+                          : `${Math.round(row.pass_rate * 100)}% (${Math.round((row.low ?? 0) * 100)} to ${Math.round((row.high ?? 0) * 100)})`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+              Turns that were traced. No rate is shown under 5 judged conversations. These are the conversations you chose to read, not all of them.
+            </p>
+          </div>
+        )}
+
+        {summary.drilldown && summary.drilldown.failed_multi_turn > 0 && (
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">Failed conversations of more than one turn</h3>
+            <div className="rounded border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs space-y-1 leading-relaxed">
+              <p>
+                {summary.drilldown.failed_multi_turn} in all: first bad turn marked on {summary.drilldown.first_bad_marked},
+                {' '}"cannot tell" on {summary.drilldown.cannot_tell},{' '}
+                <span className={cn(summary.drilldown.missing_first_bad > 0 && 'font-semibold')}>{summary.drilldown.missing_first_bad} still to do</span>.
+                {' '}Kind of failure still to choose: {summary.drilldown.missing_kind}.
+              </p>
+              {Object.keys(summary.drilldown.kinds).length > 0 && (
+                <ul>
+                  {Object.entries(summary.drilldown.kinds).map(([k, n]) => (
+                    <li key={k}><span className="tabular-nums font-semibold">{n}</span> · {KIND_LABELS[k as FailureKind] ?? k}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+
+        {summary.criteria && summary.criteria.some((c) => c.checked > 0) && (
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">Verdicts per criterion</h3>
+            <div className="rounded border border-slate-200 dark:border-slate-700 overflow-x-auto">
+              <table className="w-full text-xs tabular-nums">
+                <thead>
+                  <tr className="text-left text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                    <th className="px-3 py-1.5 font-medium">Criterion</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Passed</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Failed</th>
+                    <th className="px-3 py-1.5 font-medium text-right">Failed on a passing conversation</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                  {summary.criteria.map((row) => (
+                    <tr key={row.criterion}>
+                      <td className="px-3 py-1.5 font-mono">{row.criterion}</td>
+                      <td className="px-3 py-1.5 text-right">{row.passed}</td>
+                      <td className="px-3 py-1.5 text-right">{row.failed}</td>
+                      <td className="px-3 py-1.5 text-right">{row.failed_on_passing}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+              These are the labels a judge for each criterion will be tuned and tested on. It needs both passes and fails.
             </p>
           </div>
         )}

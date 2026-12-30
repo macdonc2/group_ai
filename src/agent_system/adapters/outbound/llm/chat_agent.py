@@ -673,12 +673,14 @@ def build_history(messages: list[Any], current_input: str, token_budget: int | N
 
 
 def build_history_and_omitted(messages: list[Any], current_input: str, token_budget: int | None = None,
-                              per_message_tokens: int | None = None) -> tuple[list[ModelMessage], int]:
+                              per_message_tokens: int | None = None,
+                              facts: dict[str, int] | None = None) -> tuple[list[ModelMessage], int]:
     """The most recent messages that fit the token budget, and how many earlier ones were left out.
 
     `messages` are domain `Message` objects, the whole conversation. The current input is dropped
     if the caller already stored it, so the model never sees it twice. Selection is by budget, not
     by count (llm/history.py); the caller tells the model about the omitted messages.
+    `facts`, when given, is filled with what was shown, omitted and cut short, for the trace.
     """
     from agent_system.adapters.outbound.llm.history import select_history
 
@@ -706,6 +708,8 @@ def build_history_and_omitted(messages: list[Any], current_input: str, token_bud
     while history and isinstance(history[0], ModelResponse):  # a history must open with a user turn
         history.pop(0)
         omitted += 1
+    if facts is not None:
+        facts.update(shown=len(history), omitted=omitted, clipped=selection.clipped)
     return history, omitted
 
 

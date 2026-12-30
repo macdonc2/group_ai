@@ -27,8 +27,10 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 MAX_MODE_CHARS = 60
@@ -37,6 +39,22 @@ MAX_NOTE_CHARS = 4000
 # Reviews in a row with no new failure mode before the list is treated as settled. A rule of
 # thumb, not a statistic: it says the reader stopped being surprised, not that nothing is left.
 SETTLED_AFTER = 20
+
+
+# A tag says something about a reviewed conversation that is not a failure mode. Each goes
+# with one verdict (see review_rubrics.yaml): a conversation that recovered after one
+# correction passed; one that failed because of an outage failed.
+REVIEW_TAGS: dict[str, bool] = {"needed_correction": True, "not_the_model": False}
+
+# Why a multi-turn conversation failed, once the first bad turn is known. `single_turn` means
+# the turn would have failed with no history at all, so it is not a multi-turn problem.
+FAILURE_KINDS = ("single_turn", "anchoring", "truncation", "instruction_drift", "memory_across_sessions", "unknown")
+DECIDED_BY = ("reading", "replay")
+
+# Conversation lengths that rates are reported for, in turns. Models get worse as a
+# conversation gets longer, so one pooled rate hides where the failures are.
+LENGTH_BUCKETS: tuple[tuple[str, int, int | None], ...] = (("1", 1, 1), ("2-4", 2, 4), ("5-9", 5, 9), ("10+", 10, None))
+MIN_FOR_RATE = 5  # judged conversations in a bucket before a rate is shown for it
 
 
 # Features whose turns share one conversation id only as a storage bucket ("recipes",
@@ -140,6 +158,87 @@ def shuffled(ids: Iterable[str]) -> list[str]:
     return sorted(ids, key=lambda value: hashlib.sha256(value.encode()).hexdigest())
 
 
+@lru_cache(maxsize=1)
+def load_rubrics() -> dict[str, Any]:
+    """The written rules a reviewer applies: the session rule, the tags, and one rubric per
+    failure-mode criterion (review_rubrics.yaml). Kept in the repository so every change is a
+    reviewed commit with a reason."""
+    import yaml
+
+    return yaml.safe_load((Path(__file__).parent / "review_rubrics.yaml").read_text(encoding="utf-8"))
+
+
+def criterion_names() -> tuple[str, ...]:
+    return tuple(c["name"] for c in load_rubrics().get("criteria") or [])
+
+
+def clean_tags(passed: bool | None, tags: Iterable[str] | None) -> list[str]:
+    """The known tags that fit the verdict, in a fixed order. A tag that goes with the other
+    verdict is dropped, as the first bad turn is when a conversation stops being a failure."""
+    wanted = {str(t).strip().lower() for t in tags or []}
+    return [tag for tag, verdict in REVIEW_TAGS.items() if tag in wanted and passed is verdict]
+
+
+def reconcile_criteria(passed: bool | None, failure_modes: Sequence[str], criteria: dict[str, str] | None,
+                       stored: dict[str, str] | None = None, known: Sequence[str] | None = None,
+                       was_failed: bool = True) -> tuple[list[str], dict[str, str]]:
+    """Failure-mode chips and per-criterion verdicts made to agree.
+
+    A criterion is a failure mode that has a written rubric. Its verdict is separate from the
+    conversation's: a conversation can pass while a criterion on it fails (a right answer by a
+    poor route). The chips stay what they were, the names of what went wrong in a conversation
+    that did not pass, so:
+
+    - on a failed conversation, a failed criterion has its chip (while there is room under
+      the cap on chips) and a chip for a criterion always means that criterion failed;
+    - on a passing conversation there are no chips, and failed criteria live only here;
+    - with no verdict yet, a chip still means its criterion failed, but a failed criterion
+      adds no chip: chips name what went wrong in a conversation judged to have failed.
+
+    `criteria` is what the caller sent. `None` means the caller does not know about criteria
+    (the list views save without them): the stored verdicts are kept. Where the review was
+    already failed (`was_failed`), the chips win, so a chip removed elsewhere takes its failed
+    verdict with it. Where it was not, it had no chips to remove, so every stored fail is
+    kept and gets its chip now.
+    """
+    names = tuple(known) if known is not None else criterion_names()
+    modes = list(failure_modes)
+    sent = criteria is not None
+    verdicts = {name: verdict for name, verdict in (criteria if sent else stored or {}).items()
+                if name in names and verdict in ("pass", "fail")}
+    if passed is True:
+        return [], verdicts
+    if not sent and was_failed and passed is False:  # chips win
+        verdicts = {name: verdict for name, verdict in verdicts.items() if verdict == "pass" or name in modes}
+    for name in names:
+        if name in modes:
+            verdicts[name] = "fail"
+        elif passed is False and verdicts.get(name) == "fail" and len(modes) < MAX_MODES_PER_REVIEW:
+            modes.append(name)
+    return modes, verdicts
+
+
+def clean_diagnosis(passed: bool | None, turns: int, first_bad_trace_id: str | None, cannot_tell: bool = False,
+                    kind: str | None = None, decided_by: str = "reading") -> dict[str, Any] | None:
+    """The drill-down on a failed conversation of more than one turn, or None when there is
+    nothing to record. Marking a turn and saying "cannot tell" exclude each other; the turn
+    wins. A one-turn conversation needs no drill-down: there is no earlier turn to blame."""
+    if passed is not False or turns < 2:
+        return None
+    kind = kind if kind in FAILURE_KINDS else None
+    cannot_tell = bool(cannot_tell) and not first_bad_trace_id
+    if not cannot_tell and kind is None:
+        return None
+    return {"cannot_tell": cannot_tell, "kind": kind, "decided_by": decided_by if decided_by in DECIDED_BY else "reading"}
+
+
+def length_bucket(turns: int) -> str:
+    for label, low, high in LENGTH_BUCKETS:
+        if turns >= low and (high is None or turns <= high):
+            return label
+    return LENGTH_BUCKETS[0][0]
+
+
 @dataclass(frozen=True)
 class Review:
     """What `summarise` needs from one saved review."""
@@ -148,9 +247,65 @@ class Review:
     modes: tuple[str, ...]
     at: datetime
     source: str = "chat"
+    turns: int = 1                                  # traced turns in the unit
+    tags: tuple[str, ...] = ()
+    criteria: dict[str, str] = field(default_factory=dict)   # criterion -> "pass" | "fail"
+    first_bad_marked: bool = False
+    cannot_tell: bool = False
+    kind: str | None = None                         # one of FAILURE_KINDS
 
 
-def summarise(reviews: Sequence[Review], traces_by_source: dict[str, int] | None = None) -> dict[str, Any]:
+def _by_length(reviews: Sequence[Review]) -> list[dict[str, Any]]:
+    """Verdicts per length bucket, with a 95% interval on the pass rate of the judged ones."""
+    from agent_system.evals.stats import wilson
+
+    rows = []
+    for label, _, _ in LENGTH_BUCKETS:
+        mine = [r for r in reviews if length_bucket(r.turns) == label]
+        passed = sum(1 for r in mine if r.passed is True)
+        failed = sum(1 for r in mine if r.passed is False)
+        judged = passed + failed
+        interval = wilson(passed, judged) if judged >= MIN_FOR_RATE else None
+        rows.append({
+            "turns": label, "reviewed": len(mine), "passed": passed, "failed": failed,
+            "undecided": len(mine) - judged, "too_few": judged < MIN_FOR_RATE,
+            "pass_rate": round(passed / judged, 3) if judged >= MIN_FOR_RATE else None,
+            "low": round(interval[0], 3) if interval else None, "high": round(interval[1], 3) if interval else None,
+        })
+    return rows
+
+
+def _drilldown(reviews: Sequence[Review]) -> dict[str, Any]:
+    """How far the failed multi-turn conversations have been diagnosed."""
+    failed = [r for r in reviews if r.passed is False and r.turns > 1]
+    kinds = Counter(r.kind for r in failed if r.kind)
+    return {
+        "failed_multi_turn": len(failed),
+        "first_bad_marked": sum(1 for r in failed if r.first_bad_marked),
+        "cannot_tell": sum(1 for r in failed if r.cannot_tell and not r.first_bad_marked),
+        "missing_first_bad": sum(1 for r in failed if not r.first_bad_marked and not r.cannot_tell),
+        "missing_kind": sum(1 for r in failed if not r.kind),
+        "kinds": {kind: kinds[kind] for kind in FAILURE_KINDS if kinds[kind]},
+    }
+
+
+def _criteria_counts(reviews: Sequence[Review], names: Sequence[str]) -> list[dict[str, Any]]:
+    """Per criterion: how many reviews carry an explicit verdict on it. These are the labels a
+    judge for that criterion will later be tuned and tested on, so both classes are counted."""
+    rows = []
+    for name in names:
+        verdicts = [(r.criteria.get(name), r.passed) for r in reviews if r.criteria.get(name)]
+        rows.append({
+            "criterion": name, "checked": len(verdicts),
+            "passed": sum(1 for verdict, _ in verdicts if verdict == "pass"),
+            "failed": sum(1 for verdict, _ in verdicts if verdict == "fail"),
+            "failed_on_passing": sum(1 for verdict, passed in verdicts if verdict == "fail" and passed is True),
+        })
+    return rows
+
+
+def summarise(reviews: Sequence[Review], traces_by_source: dict[str, int] | None = None,
+              criteria: Sequence[str] | None = None) -> dict[str, Any]:
     """Counts for the review screen: verdicts, failure modes by frequency, and whether the
     list of failure modes has stopped growing."""
     ordered = sorted(reviews, key=lambda r: r.at)
@@ -186,6 +341,10 @@ def summarise(reviews: Sequence[Review], traces_by_source: dict[str, int] | None
         "settled": bool(counts) and since_new >= SETTLED_AFTER,
         "sources": [{"source": s, "traces": (traces_by_source or {}).get(s, 0), "reviewed": reviewed_by_source.get(s, 0)}
                     for s in sources],
+        "tags": {tag: sum(1 for r in ordered if tag in r.tags) for tag in REVIEW_TAGS},
+        "criteria": _criteria_counts(ordered, criteria if criteria is not None else criterion_names()),
+        "by_length": _by_length(ordered),
+        "drilldown": _drilldown(ordered),
     }
 
 

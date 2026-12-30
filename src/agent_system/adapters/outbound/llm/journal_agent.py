@@ -152,7 +152,8 @@ def build_history(messages: list[dict[str, str]], token_budget: int | None = Non
     return build_history_and_omitted(messages, token_budget)[0]
 
 
-def build_history_and_omitted(messages: list[dict[str, str]], token_budget: int | None = None) -> tuple[list[ModelMessage], int]:
+def build_history_and_omitted(messages: list[dict[str, str]], token_budget: int | None = None,
+                              facts: dict[str, int] | None = None) -> tuple[list[ModelMessage], int]:
     """The most recent side-chat messages that fit the token budget ([{"role", "content"}], oldest
     first), and how many earlier ones were left out (llm/history.py)."""
     from agent_system.adapters.outbound.llm.history import select_history
@@ -169,6 +170,8 @@ def build_history_and_omitted(messages: list[dict[str, str]], token_budget: int 
     while history and isinstance(history[0], ModelResponse):  # a history must open with a user turn
         history.pop(0)
         omitted += 1
+    if facts is not None:  # what was shown, omitted and cut short, for the trace
+        facts.update(shown=len(history), omitted=omitted, clipped=selection.clipped)
     return history, omitted
 
 

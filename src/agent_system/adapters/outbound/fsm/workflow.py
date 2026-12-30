@@ -244,9 +244,11 @@ async def _run_loop_engine(
         try:
             trace.enter_node("ChatLoop")
             await deps.emit_event("node_start", "ChatLoop", "Thinking...")
+            history_facts: dict[str, int] = {}
             history, history_omitted = build_history_and_omitted(
                 state.conversation.get_all_messages(), user_input,
-                settings.chat_history_tokens, settings.chat_history_message_tokens)
+                settings.chat_history_tokens, settings.chat_history_message_tokens, facts=history_facts)
+            trace.history = history_facts
             home_area = await load_home_area(deps.knowledge_graph_port, str(state.user.id))
             if home_area:  # kept on the trace: the review checks need to know the model was told
                 trace.add_retrieval("home_area", "", [{"place": home_area}])

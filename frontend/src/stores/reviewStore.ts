@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
-import type { ReviewOrder, ReviewQueue, ReviewShow, ReviewStep, ReviewSummary, ReviewUnit, TraceReview } from '../types';
+import type { ReviewOrder, ReviewQueue, ReviewRubrics, ReviewSaveBody, ReviewShow, ReviewStep, ReviewSummary, ReviewUnit, TraceReview } from '../types';
 
 /** Trace review: the queue of the person's own conversations, the open one, and the failure-mode counts. */
 interface ReviewState {
@@ -11,6 +11,7 @@ interface ReviewState {
   sinceDays: number; // how far back the queue reaches; older conversations ran on older code
   queue: ReviewQueue | null;
   summary: ReviewSummary | null;
+  rubrics: ReviewRubrics | null; // the written rules shown beside the form; they change only with a release
   selectedId: string | null;
   detail: ReviewUnit | null;
   step: ReviewStep; // which pass of the error analysis is on screen
@@ -21,12 +22,12 @@ interface ReviewState {
   load: () => Promise<void>;
   setFilter: (patch: Partial<Pick<ReviewState, 'show' | 'order' | 'source' | 'mode' | 'sinceDays'>>) => Promise<void>;
   select: (id: string | null) => Promise<void>;
-  save: (body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }, thenNext: boolean) => Promise<boolean>;
+  save: (body: ReviewSaveBody, thenNext: boolean) => Promise<boolean>;
   renameMode: (old: string, next: string) => Promise<void>;
   setStep: (step: ReviewStep) => void;
   setRoundStart: (day: string) => void;
   /** Save a review from a list row, without opening the conversation. */
-  saveFor: (id: string, body: { passed: boolean | null; note: string; failure_modes: string[]; first_bad_trace_id: string | null }) => Promise<TraceReview | null | undefined>;
+  saveFor: (id: string, body: ReviewSaveBody) => Promise<TraceReview | null | undefined>;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -58,6 +59,7 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
   sinceDays: 30,
   queue: null,
   summary: null,
+  rubrics: null,
   selectedId: null,
   detail: null,
   step: 'read',
@@ -67,6 +69,8 @@ export const useReviewStore = create<ReviewState>()((set, get) => ({
 
   load: async () => {
     const { show, order, source, mode, sinceDays } = get();
+    // The form works without the rubrics, so a failure here is not shown as an error.
+    if (!get().rubrics) api.evals.reviewRubrics().then((rubrics) => set({ rubrics })).catch(() => undefined);
     // Settled separately: a failed summary must not hide the queue, or the other way round.
     const [queue, summary] = await Promise.allSettled([
       api.evals.reviewQueue({ show, order, source: source || undefined, mode: mode || undefined, sinceDays }),

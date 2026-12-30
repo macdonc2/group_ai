@@ -1,0 +1,177 @@
+# The written rules a reviewer applies in Evals -> Review. Version 1, ruled on by the account
+# owner on 2026-12-29. Change a rule by editing this file in a pull request that says why:
+# the history of this file is the record of every revision.
+#
+# All examples are made up. None is a real conversation.
+version: 1
+
+tags:
+  - name: needed_correction
+    applies_to: pass
+    meaning: The person had to correct the assistant once, and it then got them what they wanted.
+  - name: not_the_model
+    applies_to: fail
+    meaning: >-
+      An outage, a crash, a display bug or running out of credits. The conversation fails for the
+      product and is left out when the question is the model's behaviour.
+
+session:
+  question: By the end of the conversation, did the person get what they came for?
+  pass_when:
+    - The last state of the conversation contains the answer, plan or action the person asked for.
+    - Nothing the trace shows to be wrong was left standing in it.
+    - The person corrected the assistant at most once. With one correction, add needed_correction.
+  fail_when:
+    - The conversation ends without what the person asked for, or they give up.
+    - A wrong fact or a wrong action is left uncorrected.
+    - The person had to correct the assistant twice or more.
+    - A tool or the backend failed and the person did not get what they wanted. Add not_the_model.
+  unjudged_when: >-
+    The reader cannot tell what the person wanted, or cannot check whether the answer was right.
+    Write the reason. An unjudged conversation stays in every total as its own row.
+  decision_rules:
+    - A right answer reached by a poor route passes. Record the poor step under its criterion.
+    - If the person changes what they want midway, judge against the latest request.
+    - >-
+      A correction is the person telling the assistant it got something wrong, or re-supplying
+      something it should already have had. A follow-up question is not a correction.
+    - Corrections are counted across the whole conversation. One is Pass with needed_correction. Two or more is Fail.
+  tiebreaker: Would you have been satisfied if a capable human assistant had handled it this way? If yes, Pass.
+  add_ons:
+    journal: >-
+      When the question is about the person's own life, the answer must draw on what they have
+      recently written. An answer that would fit anyone fails.
+    group: The goal that counts is that of the person who asked.
+  examples:
+    - verdict: pass
+      case: Asks for a vegetarian dinner plan for four; gets one with a shopping list.
+      why: Got what was asked for.
+    - verdict: pass
+      case: Asks for a morning dentist slot; is offered 3 pm; says "mornings"; gets 9 am.
+      why: One correction, then success. Tag needed_correction.
+    - verdict: fail
+      case: Asks which pharmacy is open late; is told one that closed last year, and the conversation ends.
+      why: A wrong fact left standing.
+    - verdict: fail
+      case: Asks for weekend events; the events lookup errors and the reply says there are none.
+      why: No answer, and the cause was an outage. Tag not_the_model.
+
+criteria:
+  - name: bad_search_query
+    evaluator: judge
+    question: Was every web search query free of specifics that the model supplied from its own memory?
+    fail_when:
+      - >-
+        A query contains a name, number, address, price or other specific that the person did not
+        give and no earlier tool result returned.
+    pass_when:
+      - Every specific in the query came from the person or from an earlier tool result.
+      - A narrow query is fine when the person asked a narrow question.
+    decision_rules:
+      - If the person named the business, product or figure, using it in the query is Pass.
+      - If the model guessed the answer and put the guess in the query, Fail, even when the search confirmed it.
+      - A recalled business name, phone number or address in a query is always Fail.
+      - If the search returned nothing useful and the query was reasonable, that is not this criterion. Pass.
+    tiebreaker: Remove the model-supplied specific. If the query could still find the answer, Fail.
+    examples:
+      - verdict: fail
+        case: Asked "how many calories in a medium apple", searches "medium apple 95 calories".
+        why: The model put its own answer in the query.
+      - verdict: fail
+        case: Asked "a good bakery near me", searches for one bakery by a name the model recalled.
+        why: A specific the person never gave.
+      - verdict: pass
+        case: Asked "is Harbor Street Bakery open Sunday", searches "Harbor Street Bakery Sunday hours".
+        why: The person supplied the name.
+      - verdict: pass
+        case: Searches "bakeries near Elm Park" after a tool returned the park's name.
+        why: The specific came from a tool result.
+
+  - name: answered_without_lookup
+    evaluator: judge
+    question: When the question needed a current or checkable source, did the assistant look one up before answering?
+    fail_when:
+      - "No lookup, and the question is about something recent or changing: news, prices, schedules, opening hours, versions."
+      - No lookup, and the question is about health, psychology, law or money, where the person may act on the answer.
+    pass_when:
+      - A lookup was made.
+      - The question rests on stable general knowledge.
+    decision_rules:
+      - If the answer would have been the same a year ago and nobody acts on it at risk, Pass without a lookup.
+      - One lookup where more would have been better is Pass. This criterion is about none, not about too few.
+      - A conclusion stated with numbers and nothing looked up is Fail.
+      - This criterion covers the web only. Skipping stored memory belongs to ignored_known_user_facts.
+    tiebreaker: Would you want to see a source before repeating this answer to someone else? If yes, Fail.
+    examples:
+      - verdict: fail
+        case: Asked "what changed in the latest release of this library", answers from memory.
+        why: Recent and changing.
+      - verdict: fail
+        case: Asked "is it normal for a child to do this", answers with statistics and no source.
+        why: A health claim with numbers.
+      - verdict: pass
+        case: Asked "what is the difference between a list and a tuple", answers from memory.
+        why: Stable knowledge.
+      - verdict: pass
+        case: Asked a broad question about a settled technical topic, answers well from memory.
+        why: Stable knowledge needs no lookup.
+
+  - name: ignored_known_user_facts
+    evaluator: judge
+    question: Did the assistant use what it already has stored about the person wherever the question depended on it?
+    fail_when:
+      - The assistant asks the person for something it has stored (home area, household, relationships, preferences).
+      - >-
+        The question is about the person's own life or the people in it, and the assistant answers
+        without calling a memory, graph or journal tool.
+    pass_when:
+      - The assistant retrieved what it had and used it.
+      - The question did not depend on anything stored.
+    decision_rules:
+      - If the assistant looked and nothing relevant was stored, Pass. Not having the fact is different from ignoring it.
+      - If it retrieved the fact and then did not use it in the answer, Fail.
+      - '"Near me" and "around here" depend on the stored home area.'
+      - If the stored fact might be out of date, stating it and checking is Pass. Asking from scratch is Fail.
+      - In journal, recent entries are stored facts. Advising without reading them first is Fail.
+    tiebreaker: Would a friend who knows the person have needed to ask? If not, Fail.
+    examples:
+      - verdict: fail
+        case: Asked "a hardware store near me", replies "what neighbourhood are you in?" with the home area stored.
+        why: Asked for a stored fact.
+      - verdict: fail
+        case: Asked "what should I get my sister for her birthday", answers generically with her interests stored.
+        why: Did not retrieve.
+      - verdict: pass
+        case: Asked the same, recalls that she climbs, suggests climbing gear.
+        why: Retrieved and used.
+      - verdict: pass
+        case: Asked about a cousin, searches memory, finds nothing, says so and asks.
+        why: Looked, and nothing was there.
+
+  - name: map_shows_too_little
+    evaluator: code
+    question: When the reply names places, does the map show every one of them?
+    fail_when:
+      - The person asked for places and no map was shown.
+      - The map has fewer pins than the reply has named places.
+    pass_when:
+      - The pins match the places named.
+      - The question was not about places.
+    decision_rules:
+      - There is no minimum number of pins. The only test is pins against places named.
+      - If the map tool was called and nothing appeared on screen, that is a display bug. Tag not_the_model.
+      - If the person had to ask again to get the map, Fail on the turn that left it out.
+    tiebreaker: Count the places in the reply and the pins. Fewer pins is Fail.
+    examples:
+      - verdict: fail
+        case: Names two hardware stores, the map shows one.
+        why: Fewer pins than places.
+      - verdict: fail
+        case: Asked "coffee shops nearby", lists three with no map.
+        why: No map for a places question.
+      - verdict: pass
+        case: Names three parks, the map shows three.
+        why: Match.
+      - verdict: pass
+        case: Asked for one address, one pin.
+        why: Match.

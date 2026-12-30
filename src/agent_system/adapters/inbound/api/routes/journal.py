@@ -453,9 +453,10 @@ async def chat_about_day(payload: ChatRequest, current_user_id: CurrentUserId, s
                    for e in await repo.entries_for_day(current_user_id, day)]
     from agent_system.composition_root.config import get_settings as _settings
 
+    history_facts: dict[str, int] = {}
     history, history_omitted = build_history_and_omitted(
         [{"role": m.role, "content": m.content} for m in await repo.messages_for_day(current_user_id, day)],
-        _settings().journal_history_tokens)
+        _settings().journal_history_tokens, facts=history_facts)
     kg, embedder = _memory_ports(container, api_key)
 
     queue: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
@@ -473,6 +474,7 @@ async def chat_about_day(payload: ChatRequest, current_user_id: CurrentUserId, s
     async def run() -> None:
         trace = TurnTrace()
         trace.user_input = message
+        trace.history = history_facts
         try:
             install_llm_capture()
             deps = JournalDeps(

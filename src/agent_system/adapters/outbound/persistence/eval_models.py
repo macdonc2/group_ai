@@ -159,6 +159,40 @@ class ConversationReviewModel(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class ReviewMarkModel(Base):
+    """What a reviewer recorded about a unit beyond its verdict and failure modes: tags
+    (`needed_correction`, `not_the_model`) and an explicit pass or fail on each criterion that
+    has a written rubric. A new table, because `create_all` adds tables and not columns.
+    `unit_id` is `Unit.id` from evals/trace_review.py. One row per unit and reader."""
+
+    __tablename__ = "review_marks"
+    __table_args__ = (UniqueConstraint("user_id", "unit_id", name="uq_review_mark"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    unit_id: Mapped[str] = mapped_column(String(120))
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    criteria: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)  # criterion -> "pass" | "fail"
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ReviewDiagnosisModel(Base):
+    """The drill-down on a failed multi-turn conversation: whether the first bad turn could be
+    told (the turn itself is `conversation_reviews.first_bad_trace_id`), what kind of failure
+    it was, and whether that was decided by reading or by a replay."""
+
+    __tablename__ = "review_diagnoses"
+    __table_args__ = (UniqueConstraint("user_id", "unit_id", name="uq_review_diagnosis"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    unit_id: Mapped[str] = mapped_column(String(120))
+    cannot_tell: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    decided_by: Mapped[str] = mapped_column(String(16), default="reading")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class FailureModeModel(Base):
     """What a failure mode means to the person who named it: a one-line definition and a few
     reviewed units pinned as reference examples. The name is the same normalised string the
