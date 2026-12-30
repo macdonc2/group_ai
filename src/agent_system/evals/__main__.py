@@ -315,6 +315,29 @@ async def _run_news_labels(args: argparse.Namespace) -> int:
     return 1 if args.fail_under is not None and good / len(results) < args.fail_under else 0
 
 
+def _retrieval_set(args: argparse.Namespace) -> int:
+    """Check a retrieval test set and print its counts, or the sheet a reader rules from. No model, no database."""
+    from agent_system.evals.retrieval_set import load_retrieval_set
+
+    rset = load_retrieval_set(args.name)
+    if args.sheet:
+        print(rset.reading_sheet())
+        return 0
+    r = rset.report()
+    kinds = ", ".join(f"{n} {kind}" for kind, n in r["by_kind"].items())
+    print(f"{r['name']} v{r['version']}: {r['queries']} questions ({kinds}), {r['dropped']} dropped")
+    print("items: " + ", ".join(f"{n} for {user}" for user, n in r["items"].items())
+          + f"; {r['crowding_items']} written to sit beside the asker's items")
+    print(f"gold items: {r['gold_items']}; read by a person: {r['queries'] - r['unread']} of {r['queries']}; rated: {r['rated']}")
+    for c in r["copied_wording"]:
+        print(f"  copies its answer's wording: {c['query']} against {c['item']} ({c['share']:.0%} of its words)")
+    for u in r["lookalikes_sharing_no_words"]:
+        print(f"  look-alike shares no words with the answer: {u['query']} and {u['lookalike']}")
+    for shortfall in r["shortfalls"]:
+        print(f"  NOT READY: {shortfall}")
+    return 0 if r["ready"] else 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m agent_system.evals")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -361,6 +384,9 @@ def main() -> None:
     nl.add_argument("--repeats", type=int, default=1)
     nl.add_argument("--model", help="Override the model, e.g. openai:gpt-6-astra")
     nl.add_argument("--fail-under", type=float, help="Exit 1 when the share as expected is below this")
+    rs = sub.add_parser("retrieval-set", help="Check a retrieval test set and print its counts (no model, no database)")
+    rs.add_argument("--name", default="memory")
+    rs.add_argument("--sheet", action="store_true", help="Print every question with its answer items and look-alikes, for reading")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
@@ -385,6 +411,8 @@ def main() -> None:
         sys.exit(asyncio.run(_calibration(args)))
     if args.cmd == "graph-qa":
         sys.exit(asyncio.run(_run_graph_qa(args)))
+    if args.cmd == "retrieval-set":
+        sys.exit(_retrieval_set(args))
     if args.cmd == "news-labels":
         sys.exit(asyncio.run(_run_news_labels(args)))
     sys.exit(asyncio.run(_run(args)))

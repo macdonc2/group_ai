@@ -1,0 +1,434 @@
+# A retrieval test set for memory. Everything here is invented: the people, pets, places,
+# businesses and dates belong to nobody. See docs/evals.md, "A retrieval test set for memory".
+#
+# An item is one stored message, which is the unit the app's memory search returns. A question
+# names the items that answer it (`gold`). A hard question also names its look-alikes: items
+# that share its vocabulary and do not answer it.
+#
+# `status` is the reader's ruling on a question: draft (not yet read), kept, or dropped.
+# `realism` is the reader's 1 to 5 rating of whether a person would really ask it this way.
+name: memory
+version: 1
+description: >-
+  One invented person's stored messages over about a year, with a second invented user's
+  messages in the same index, and questions tied to the ids of the items that answer them.
+
+users:
+  nell:
+    label: The person asking. Every question is hers.
+    items:
+      # --- pets
+      - {id: m001, days_ago: 250, text: "Biscuit turned nine in April. For a beagle he still pulls like a sled dog on the morning walk."}
+      - {id: m002, days_ago: 120, text: "The vet moved Biscuit onto the salmon kibble because of the itchy patches on his belly."}
+      - {id: m003, days_ago: 118, text: "Pim is staying on the chicken kibble; the vet said her weight is fine and not to change anything."}
+      - {id: m004, days_ago: 131, text: "Picked up a sample bag of lamb kibble at the feed store but Biscuit sniffed it and walked off."}
+      - {id: m005, days_ago: 95, text: "Biscuit's rabies booster is due the second week of October, the clinic sends a card."}
+      - {id: m006, days_ago: 160, text: "Pim got her rabies shot in June, so she is covered until next summer."}
+      - {id: m007, days_ago: 200, text: "Biscuit's heartworm pill goes on the first of every month, I keep the box by the coffee."}
+      - {id: m008, days_ago: 310, text: "Pim is a grey tabby we adopted from the shelter on Kessler Road three winters ago."}
+      - {id: m009, days_ago: 280, text: "Biscuit is scared of the vacuum and hides in the bathtub whenever it comes out."}
+      - {id: m010, days_ago: 75, text: "Thunder sends Biscuit under the bed; the vet suggested a snug vest and it helps a little."}
+      - {id: m011, days_ago: 44, text: "Pim knocked the fern off the windowsill again."}
+      - {id: m012, days_ago: 190, text: "The dog walker is Corinne, she comes Tuesdays and Thursdays at noon."}
+      - {id: m013, days_ago: 140, text: "The cat sitter last August was Wendell from two doors down, he charged twenty a day."}
+      - {id: m014, days_ago: 139, text: "Corinne can't do cat visits, she is allergic, so she only takes Biscuit."}
+      # --- family
+      - {id: m015, days_ago: 330, text: "My sister Mara throws pots for a living; her studio is on Birch Street in Tulsa."}
+      - {id: m016, days_ago: 300, text: "Mara's birthday is the nineteenth of November. She wants nothing but a long phone call."}
+      - {id: m017, days_ago: 298, text: "Theo's birthday is the ninth of November; he is turning seven."}
+      - {id: m018, days_ago: 290, text: "Mum's birthday is the nineteenth of May, and we always do lunch at the lake."}
+      - {id: m019, days_ago: 210, text: "Theo is Mara's son, my only nephew. He is obsessed with trains and anything with a whistle."}
+      - {id: m020, days_ago: 240, text: "Mum had her left hip replaced in February and is walking without the stick now."}
+      - {id: m021, days_ago: 150, text: "Dad is having his right knee replaced in the autumn, it is pencilled in."}
+      - {id: m022, days_ago: 90, text: "Mum's cataract operation on the left eye went fine, she can read the paper again."}
+      - {id: m023, days_ago: 320, text: "Mum's full name is Ines Ardent, she still lives in the house on Tolliver Lane."}
+      - {id: m024, days_ago: 260, text: "Dad can't have grapefruit because of his blood pressure tablets."}
+      - {id: m025, days_ago: 170, text: "Dad has gone off red meat since the heart scare; fish and chicken only."}
+      - {id: m026, days_ago: 230, text: "My brother Anselm moved to Halifax for the shipyard job last spring."}
+      - {id: m027, days_ago: 180, text: "Cousin Petra moved to Hamburg for a year to teach."}
+      - {id: m028, days_ago: 205, text: "Anselm's old flat in Leeds is still on the market, two viewings and no offers."}
+      - {id: m029, days_ago: 225, text: "Anselm's wife is Odile; she is a pharmacist and speaks French with the kids."}
+      - {id: m030, days_ago: 60, text: "Mara sent a photo of a blue glaze that came out streaky."}
+      - {id: m031, days_ago: 270, text: "Mara is allergic to walnuts, properly allergic, she carries a pen."}
+      - {id: m032, days_ago: 265, text: "Theo can't have dairy, so no butter in anything when they visit."}
+      # --- friends and work
+      - {id: m033, days_ago: 340, text: "Otis is my oldest friend, we met in the school orchestra; he played the bassoon badly."}
+      - {id: m034, days_ago: 100, text: "Otis just started as a paramedic with the county after ten years driving lorries."}
+      - {id: m035, days_ago: 110, text: "Priya just started training as a midwife after ten years in nursing."}
+      - {id: m036, days_ago: 98, text: "Otis's brother is a firefighter at the Dunmore station."}
+      - {id: m037, days_ago: 315, text: "Priya is vegetarian and has been since university."}
+      - {id: m038, days_ago: 30, text: "I owe Priya forty pounds for the concert tickets."}
+      - {id: m039, days_ago: 52, text: "Otis owes me sixty for his half of the cabin deposit."}
+      - {id: m040, days_ago: 58, text: "Paid Priya back for the train fare last month, we are square on that."}
+      - {id: m041, days_ago: 350, text: "I manage the bindery at Larkfield Press; six people on the floor and one very old guillotine."}
+      - {id: m042, days_ago: 345, text: "My manager is Lucinda Marsh; she runs production and signs off every overtime sheet."}
+      - {id: m043, days_ago: 220, text: "Dale Rooke runs the print room next door and borrows our trolley without asking."}
+      - {id: m044, days_ago: 215, text: "Lucinda's deputy is Farid, he covers when she is at the Leeds site."}
+      - {id: m045, days_ago: 70, text: "The hymnal reprint has to ship by the twelfth of March or the church loses its launch date."}
+      - {id: m046, days_ago: 68, text: "The cookbook job ships on the twenty-first of March, plenty of slack."}
+      - {id: m047, days_ago: 85, text: "The hymnal proofs came back on the twelfth of February with forty corrections."}
+      - {id: m048, days_ago: 105, text: "Imogen on my team is on maternity leave from June."}
+      - {id: m049, days_ago: 82, text: "Kofi handed in his notice, his last day is the end of May."}
+      - {id: m050, days_ago: 275, text: "The guillotine blade gets sharpened by Hartley and Sons, every eight weeks."}
+      - {id: m051, days_ago: 40, text: "Dale brought in lemon cake for no reason at all."}
+      - {id: m052, days_ago: 255, text: "My annual review is always the first week of September."}
+      - {id: m053, days_ago: 145, text: "I asked Lucinda for a raise in January and she said to bring it up again after the audit."}
+      - {id: m054, days_ago: 155, text: "Kofi asked for a raise and got one, which is partly why I asked."}
+      - {id: m055, days_ago: 115, text: "Asked Lucinda for the Friday off after the audit and she said yes straight away."}
+      # --- health
+      - {id: m056, days_ago: 335, text: "I am allergic to penicillin; it brings me out in hives."}
+      - {id: m057, days_ago: 88, text: "The physio is for my right knee, twice a week, after the fall on the towpath."}
+      - {id: m058, days_ago: 175, text: "My left shoulder clicks when I swim, twice a week at the baths, but the doctor said to leave it alone."}
+      - {id: m059, days_ago: 80, text: "Otis is in physio for his knee as well, a football injury."}
+      - {id: m060, days_ago: 55, text: "Dentist is Dr Aldous on Fenner Street, check-up booked for the third of June."}
+      - {id: m061, days_ago: 50, text: "Eye test is with Dr Albright at the precinct, booked for the thirteenth of June."}
+      - {id: m062, days_ago: 48, text: "Theo's dentist appointment is the third of July, I said I would drive him."}
+      - {id: m063, days_ago: 285, text: "I take a vitamin D tablet every morning from October to March, the doctor's orders."}
+      - {id: m064, days_ago: 195, text: "Migraines come on if I skip lunch."}
+      - {id: m065, days_ago: 125, text: "Red wine gives me a migraine by the second glass, white is fine."}
+      - {id: m066, days_ago: 22, text: "Slept badly, the people over the road had a party."}
+      - {id: m067, days_ago: 305, text: "My blood type is O negative, I give blood at the town hall every four months."}
+      - {id: m068, days_ago: 84, text: "The physio gave me wall sits and step-downs to do daily for the knee."}
+      - {id: m069, days_ago: 135, text: "The yoga teacher showed us a wall stretch for the hips that I liked."}
+      - {id: m070, days_ago: 78, text: "The physio told Otis to do calf raises on the stairs."}
+      # --- food
+      - {id: m071, days_ago: 325, text: "I can't stand coriander, it tastes like soap to me."}
+      - {id: m072, days_ago: 185, text: "My go-to order at Saffron Yard is the lamb bhuna with a plain naan."}
+      - {id: m073, days_ago: 165, text: "My go-to order at The Copper Kettle is the leek and potato soup."}
+      - {id: m074, days_ago: 183, text: "Priya orders the paneer bhuna at Saffron Yard, and steals my naan."}
+      - {id: m075, days_ago: 245, text: "The sourdough starter is called Gerald and lives at the back of the fridge."}
+      - {id: m076, days_ago: 92, text: "The bread finally worked at 230 degrees with the lid on for twenty-five minutes, then fifteen with it off."}
+      - {id: m077, days_ago: 130, text: "The focaccia wants 220 degrees for twenty minutes on the middle shelf."}
+      - {id: m078, days_ago: 99, text: "Tried the bread at 250 and the base burned black."}
+      - {id: m079, days_ago: 295, text: "Friday is always fish, usually haddock from the van."}
+      - {id: m080, days_ago: 288, text: "Sunday I do a roast chicken and make stock from the bones on Monday."}
+      - {id: m081, days_ago: 318, text: "My coffee is a flat white with oat milk, no sugar."}
+      - {id: m082, days_ago: 158, text: "Mum's lemon drizzle uses two lemons and a hundred and seventy-five grams of everything."}
+      - {id: m083, days_ago: 122, text: "Mara's lemon tart needs four lemons and a blind-baked case."}
+      - {id: m084, days_ago: 62, text: "Mum's fruit cake soaks for a week in tea before it goes in the oven."}
+      - {id: m085, days_ago: 35, text: "The plums from the market were sour so they went into chutney."}
+      - {id: m086, days_ago: 235, text: "We get the veg box from Orchard Lane Farm, it lands on Wednesdays."}
+      # --- home
+      - {id: m087, days_ago: 328, text: "The boiler is a Kestrel 28, fitted in 2019."}
+      - {id: m088, days_ago: 45, text: "The boiler service is booked with Tamsin Reed for the fourteenth of October."}
+      - {id: m089, days_ago: 42, text: "The chimney sweep is coming on the fourth of October, Mr Pell."}
+      - {id: m090, days_ago: 212, text: "Tamsin Reed fixed the kitchen tap in March and would not take money for the washer."}
+      - {id: m091, days_ago: 302, text: "The wifi password is on the card taped inside the meter cupboard."}
+      - {id: m092, days_ago: 278, text: "The spare key is taped inside the blue tin on the shelf in the shed."}
+      - {id: m093, days_ago: 276, text: "The meter cupboard key hangs on the hook by the back door."}
+      - {id: m094, days_ago: 198, text: "The living room walls are painted in a colour called Oat Husk, from Bramwell paints."}
+      - {id: m095, days_ago: 38, text: "The gutter over the back door leaks at the joint."}
+      - {id: m096, days_ago: 33, text: "The bathroom extractor fan has stopped working."}
+      - {id: m097, days_ago: 27, text: "There is a cracked tile on the hearth that needs replacing."}
+      - {id: m098, days_ago: 312, text: "Bins: recycling goes out on alternate Tuesdays, general waste every Friday."}
+      - {id: m099, days_ago: 208, text: "Garden waste is collected monthly, first Monday, but only April to November."}
+      - {id: m100, days_ago: 188, text: "At work the paper offcuts are collected every Tuesday by the mill."}
+      - {id: m101, days_ago: 322, text: "Our neighbour at number nine is Mr Halvorsen; he takes parcels in and likes rhubarb."}
+      - {id: m102, days_ago: 128, text: "The tomatoes went in the greenhouse on the tenth of May, six Gardener's Delight."}
+      - {id: m103, days_ago: 119, text: "The runner beans went in outside on the twentieth of May along the fence."}
+      - {id: m104, days_ago: 262, text: "Last year's tomatoes went in too early, in April, and sulked."}
+      - {id: m105, days_ago: 248, text: "The lawnmower lives at Mr Halvorsen's because our shed is too small."}
+      - {id: m106, days_ago: 19, text: "The clematis by the gate has finally flowered."}
+      # --- travel
+      - {id: m107, days_ago: 65, text: "Lisbon is booked for the sixth to the thirteenth of September, flying from Manchester."}
+      - {id: m108, days_ago: 57, text: "Santa Fe with Mara is the first week of next April, nothing booked yet."}
+      - {id: m109, days_ago: 67, text: "We were in Lisbon in 2021 too, in March, and it rained all week."}
+      - {id: m110, days_ago: 63, text: "In Lisbon we are staying at a guesthouse called Casa Andorinha in Alfama."}
+      - {id: m111, days_ago: 172, text: "My passport runs out in January 2029."}
+      - {id: m112, days_ago: 168, text: "Anselm's passport ran out and he missed the ferry booking."}
+      - {id: m113, days_ago: 162, text: "My driving licence photo runs out in 2027 and needs renewing."}
+      - {id: m114, days_ago: 258, text: "I get seasick on anything smaller than a ferry."}
+      - {id: m115, days_ago: 192, text: "I don't do heights; the cathedral tower in York finished me."}
+      - {id: m116, days_ago: 222, text: "The cabin we like is at Loch Arden, the one with the green door, number four."}
+      - {id: m117, days_ago: 61, text: "The car hire in Lisbon is with Rota Verde, pick up at the airport, a small automatic."}
+      - {id: m118, days_ago: 56, text: "For Santa Fe Mara says we won't need a car, her friend will lend us a truck."}
+      - {id: m119, days_ago: 66, text: "Last time in Lisbon we used the trams and never hired anything."}
+      - {id: m120, days_ago: 15, text: "Found the old guidebook in the loft, full of sand."}
+      # --- hobbies
+      - {id: m121, days_ago: 338, text: "I sing alto in the Marlow Falls Community Choir, rehearsals are Wednesday evenings."}
+      - {id: m122, days_ago: 72, text: "The choir concert is the Faure Requiem on the seventh of December at St Brannoc's."}
+      - {id: m123, days_ago: 69, text: "The carol service is the twentieth of December at the town hall, just the easy stuff."}
+      - {id: m124, days_ago: 203, text: "Last spring's concert was the Rutter Gloria at St Brannoc's and the heating failed."}
+      - {id: m125, days_ago: 292, text: "My bike is a steel Tarn tourer, dark green, bought second-hand from Otis's cousin."}
+      - {id: m126, days_ago: 143, text: "The longest ride I have done is a hundred and ten kilometres, the coast loop with Priya."}
+      - {id: m127, days_ago: 137, text: "Otis did a two-hundred-kilometre audax and could not walk for two days."}
+      - {id: m128, days_ago: 141, text: "The coast loop is ninety kilometres if you cut out the headland."}
+      - {id: m129, days_ago: 47, text: "I am building a bookcase for the landing out of ash."}
+      - {id: m130, days_ago: 36, text: "The bird table for Mum is half done, it just needs the roof."}
+      - {id: m131, days_ago: 238, text: "I borrow the table saw from the Men's Shed on Carver Street, Saturdays only."}
+      - {id: m132, days_ago: 25, text: "I am reading The Salt Path for book club, we meet on the last Thursday of the month."}
+      - {id: m133, days_ago: 28, text: "Mara is reading a biography of Lucie Rie and keeps texting me quotes."}
+      - {id: m134, days_ago: 54, text: "Last month's book club pick was Piranesi and half of us did not finish it."}
+      - {id: m135, days_ago: 12, text: "The swifts are back over the church."}
+      # --- money and admin
+      - {id: m136, days_ago: 342, text: "The car is a 2016 Fennick Estate, silver, diesel."}
+      - {id: m137, days_ago: 77, text: "The MOT is due on the twenty-second of August, booked at Greaves Garage."}
+      - {id: m138, days_ago: 74, text: "Car insurance renews on the second of August with Harbourline."}
+      - {id: m139, days_ago: 71, text: "Mum's MOT is due in November and she wants me to take it in."}
+      - {id: m140, days_ago: 228, text: "Home insurance is with Tidewell, renewal is the fifteenth of January."}
+      - {id: m141, days_ago: 9, text: "The post brought three takeaway menus and nothing else."}
+      - {id: m142, days_ago: 64, text: "Tidewell quoted for travel insurance too but it was dearer than the bank's."}
+      - {id: m143, days_ago: 252, text: "I pay for the Gramofile music subscription, eleven a month."}
+      - {id: m144, days_ago: 247, text: "The Plotline streaming subscription is nine a month and I barely watch it."}
+      - {id: m145, days_ago: 243, text: "The cycling magazine is forty a year by direct debit."}
+      - {id: m146, days_ago: 218, text: "My accountant for the self-assessment is Verity Okon; she wants the paperwork by the end of November."}
+      - {id: m147, days_ago: 178, text: "The mortgage fix ends in June 2027, need to shop around from the March before."}
+      - {id: m148, days_ago: 176, text: "Anselm fixed his mortgage for five years in Halifax."}
+      - {id: m149, days_ago: 173, text: "The car loan ends in June next year, two hundred and ten a month until then."}
+      - {id: m150, days_ago: 7, text: "The bank's app has changed its colours again."}
+      # --- partner, plans and habits
+      - {id: m151, days_ago: 333, text: "Our anniversary is the eighth of July; twelve years this summer."}
+      - {id: m152, days_ago: 327, text: "Rowan's birthday is the second of February and he hates surprise parties."}
+      - {id: m153, days_ago: 324, text: "Rowan's mother's birthday is the twelfth of February, we send flowers."}
+      - {id: m154, days_ago: 147, text: "Otis's fortieth is the second of March and there will absolutely be a surprise party."}
+      - {id: m155, days_ago: 348, text: "Rowan teaches geography at Castle Hill School."}
+      - {id: m156, days_ago: 51, text: "Rowan wants the walking boots resoled for his birthday, not replaced."}
+      - {id: m157, days_ago: 43, text: "Rowan mentioned he would love the big Ordnance map of the Cairngorms framed."}
+      - {id: m158, days_ago: 268, text: "Rowan is left-handed, which matters for the bread knife and the guitar."}
+      - {id: m159, days_ago: 196, text: "Theo is left-handed too, his teacher gave him special scissors."}
+      - {id: m160, days_ago: 187, text: "Rowan broke his right wrist as a boy and it still aches in the cold."}
+      - {id: m161, days_ago: 272, text: "I prefer window seats on trains and aisle seats on planes."}
+      - {id: m162, days_ago: 308, text: "I get up at six on workdays and I am no use to anyone after ten at night."}
+      - {id: m163, days_ago: 34, text: "Mara and Theo are coming to stay from the twenty-third to the twenty-seventh of December."}
+      - {id: m164, days_ago: 31, text: "Anselm and Odile are coming for the week after New Year, the third to the ninth."}
+      - {id: m165, days_ago: 133, text: "We stayed at Mara's from the twenty-third to the twenty-seventh of July and it was sweltering."}
+      - {id: m166, days_ago: 26, text: "For Christmas dinner Mum is bringing the pudding."}
+      - {id: m167, days_ago: 24, text: "Anselm said he would post the cheese for Christmas, a whole Stilton."}
+      - {id: m168, days_ago: 232, text: "I volunteer at the Marlow Falls repair cafe on the first Saturday of each month, mending book spines."}
+      # --- everyday chatter: nothing below answers a question
+      - {id: m169, days_ago: 6, text: "Can you convert a hundred and seventy-five grams to ounces for me?"}
+      - {id: m170, days_ago: 6, role: assistant, text: "A hundred and seventy-five grams is about 6.2 ounces."}
+      - {id: m171, days_ago: 8, text: "What is a good opening line for a leaving card?"}
+      - {id: m172, days_ago: 8, role: assistant, text: "Try: the place will be quieter without you, and worse for it."}
+      - {id: m173, days_ago: 11, text: "It rained so hard the towpath flooded and I pushed the bike home."}
+      - {id: m174, days_ago: 13, text: "The trolley wheel at work squeaks and nobody will oil it."}
+      - {id: m175, days_ago: 14, text: "How long do you boil an egg for a soft yolk?"}
+      - {id: m176, days_ago: 14, role: assistant, text: "Six minutes from boiling gives a set white and a soft yolk for a large egg."}
+      - {id: m177, days_ago: 16, text: "Rowan is marking mock exams all weekend so the house is silent."}
+      - {id: m178, days_ago: 17, text: "The choir hall radiators clank through every quiet bar."}
+      - {id: m179, days_ago: 18, text: "Saw a heron on the canal this morning, completely still."}
+      - {id: m180, days_ago: 20, text: "Is it oak or ash that splits more easily along the grain?"}
+      - {id: m181, days_ago: 20, role: assistant, text: "Ash splits more cleanly along the grain; oak is tougher and tends to tear."}
+      - {id: m182, days_ago: 21, text: "The bakery on Mill Row has started doing rye on Thursdays."}
+      - {id: m183, days_ago: 23, text: "Mara's kiln shelf cracked and she lost a whole firing of mugs."}
+      - {id: m184, days_ago: 29, text: "Theo lost a front tooth and is whistling through the gap."}
+      - {id: m185, days_ago: 32, text: "The paper delivery was late so the afternoon run started at three."}
+      - {id: m186, days_ago: 37, text: "What is the word for the ribbon marker in a bound book?"}
+      - {id: m187, days_ago: 37, role: assistant, text: "It is usually called a ribbon marker or a register; binders also say bookmark ribbon."}
+      - {id: m188, days_ago: 39, text: "Biscuit rolled in something by the weir and needed two baths."}
+      - {id: m189, days_ago: 41, text: "Priya's allotment has more courgettes than anyone can eat."}
+      - {id: m190, days_ago: 46, text: "The audit people took over the meeting room for three days."}
+      - {id: m191, days_ago: 49, text: "Otis rang from a lay-by to say he had seen a red kite."}
+      - {id: m192, days_ago: 53, text: "Help me word a note to the neighbours about the hedge."}
+      - {id: m193, days_ago: 53, role: assistant, text: "Keep it short and friendly: say when you plan to trim it and ask if that suits them."}
+      - {id: m194, days_ago: 59, text: "The farm shop had the first asparagus of the year."}
+      - {id: m195, days_ago: 73, text: "Dale is convinced the print room is haunted by a compositor."}
+      - {id: m196, days_ago: 76, text: "Mum beat everyone at cards again and was unbearable about it."}
+      - {id: m197, days_ago: 79, text: "Rowan's class went to the estuary and came back covered in mud."}
+      - {id: m198, days_ago: 83, text: "I finally cleaned out the glovebox and found a map of Wales."}
+      - {id: m199, days_ago: 86, text: "How many verses does Abide With Me have?"}
+      - {id: m200, days_ago: 86, role: assistant, text: "The full hymn has eight verses; most hymn books print five."}
+      - {id: m201, days_ago: 89, text: "The canal society wants volunteers for a litter pick and I said maybe."}
+      - {id: m202, days_ago: 93, text: "Pim caught a moth and looked appalled at herself."}
+      - {id: m203, days_ago: 96, text: "The new apprentice folded a whole run the wrong way and owned up at once."}
+      - {id: m204, days_ago: 101, text: "It snowed for an hour and the school shut anyway."}
+      - {id: m205, days_ago: 104, text: "What rhymes with ledger that is not hedger?"}
+      - {id: m206, days_ago: 104, role: assistant, text: "Dredger and pledger are the usual ones; edger works if you are desperate."}
+      - {id: m207, days_ago: 108, text: "Anselm sent a picture of a ship in dry dock the size of a street."}
+      - {id: m208, days_ago: 112, text: "The market fish van was out of haddock so the queue was grumpy."}
+      - {id: m209, days_ago: 116, text: "Odile sent the kids' drawings, one is of me with enormous hands."}
+      - {id: m210, days_ago: 121, text: "The library has moved the large-print shelves to the ground floor."}
+      - {id: m211, days_ago: 124, text: "I lost my voice for two days after shouting over the folding machine."}
+      - {id: m212, days_ago: 127, text: "Explain what a signature is in bookbinding, for a school visit."}
+      - {id: m213, days_ago: 127, role: assistant, text: "A signature is a group of pages printed on one sheet, folded and sewn as a unit."}
+      - {id: m214, days_ago: 132, text: "The repair cafe had a queue of broken toasters and one atlas."}
+      - {id: m215, days_ago: 136, text: "Mr Halvorsen left a bag of rhubarb on the step with no note."}
+      - {id: m216, days_ago: 138, text: "Rowan has taken up the ukulele and I am being very patient."}
+      - {id: m217, days_ago: 142, text: "The canal froze at the edges and the ducks walked on it."}
+      - {id: m218, days_ago: 146, text: "Priya passed her first midwifery placement and we had chips to celebrate."}
+      - {id: m219, days_ago: 149, text: "The press bought a second-hand folding machine from a firm in Hull."}
+      - {id: m220, days_ago: 152, text: "Suggest a walk of about two hours with a pub at the end."}
+      - {id: m221, days_ago: 152, role: assistant, text: "A riverside loop of around nine kilometres on flat ground takes about two hours at an easy pace."}
+      - {id: m222, days_ago: 157, text: "Theo built a railway across Mara's whole kitchen floor."}
+      - {id: m223, days_ago: 161, text: "The clocks went back and Biscuit wanted breakfast at five."}
+      - {id: m224, days_ago: 164, text: "Lucinda's dog came into the office and ate a proof."}
+      - {id: m225, days_ago: 167, text: "The choir sopranos were flat all night and nobody said so."}
+      - {id: m226, days_ago: 171, text: "I found my grandmother's bone folder in a drawer, still smooth."}
+      - {id: m227, days_ago: 174, text: "What year did the paper sizes A4 and A5 come in?"}
+      - {id: m228, days_ago: 174, role: assistant, text: "The A series was set out in a German standard in 1922 and adopted internationally in 1975."}
+      - {id: m229, days_ago: 179, text: "Dad has started doing the crossword in pen, which is new."}
+      - {id: m230, days_ago: 182, text: "A customer wanted gold edges on a parish newsletter."}
+      - {id: m231, days_ago: 186, text: "Otis's lorry mates gave him a cake shaped like a tachograph."}
+      - {id: m232, days_ago: 189, text: "The hall where we rehearse smells of floor polish and soup."}
+      - {id: m233, days_ago: 193, text: "The river was high enough to cover the stepping stones."}
+      - {id: m234, days_ago: 197, text: "Pim sleeps in the airing cupboard on the clean towels."}
+      - {id: m235, days_ago: 201, text: "Write me two lines for the inside of a retirement card for a printer."}
+      - {id: m236, days_ago: 201, role: assistant, text: "Forty years of getting the margins right. Enjoy a life with no deadlines in it."}
+      - {id: m237, days_ago: 204, text: "The apple tree at Mum's dropped everything in one windy night."}
+      - {id: m238, days_ago: 207, text: "Rowan found an ammonite on the beach and will not stop showing people."}
+      - {id: m239, days_ago: 211, text: "The print room and the bindery had a quiz night and we lost."}
+      - {id: m240, days_ago: 214, text: "The bus to Larchgate now leaves at ten past instead of on the hour."}
+      - {id: m241, days_ago: 217, text: "The swimming pool has put its prices up again."}
+      - {id: m242, days_ago: 221, text: "The garden centre cafe has stopped doing cheese scones."}
+      - {id: m243, days_ago: 224, text: "The cathedral shop asked about a run of blank notebooks."}
+      - {id: m244, days_ago: 227, text: "It was so hot the glue went stringy by noon."}
+      - {id: m245, days_ago: 231, text: "Odile says the Halifax winter is long but the bread is good."}
+      - {id: m246, days_ago: 234, text: "Is a group of herons a siege or a sedge?"}
+      - {id: m247, days_ago: 234, role: assistant, text: "Both are used; siege is the more common term for a group of herons."}
+      - {id: m248, days_ago: 237, text: "The village fete was rained off for the second year running."}
+      - {id: m249, days_ago: 241, text: "Biscuit stole half a scone off the garden table."}
+      - {id: m250, days_ago: 244, text: "The old proofing desk went to the museum and the corner looks bare."}
+      - {id: m251, days_ago: 144, text: "The cat sitter Mara uses in Tulsa sends her a photo every evening."}
+
+  joss:
+    label: Another user in the same index. None of these may ever be returned for a question of Nell's.
+    items:
+      # --- written to sit close to one of Nell's items; `crowds` names it
+      - {id: j001, days_ago: 110, crowds: m002, text: "The vet switched my beagle Pepper to the salmon kibble for her itchy skin."}
+      - {id: j002, days_ago: 90, crowds: m005, text: "Pepper's rabies booster is due the first week of October, the clinic texts me."}
+      - {id: j003, days_ago: 200, crowds: m012, text: "My dog walker is Marisol, she comes Mondays and Wednesdays at one."}
+      - {id: j004, days_ago: 130, crowds: m013, text: "The cat sitter last summer was Bram from upstairs, he charged fifteen a day."}
+      - {id: j005, days_ago: 280, crowds: m016, text: "My sister Greta's birthday is the nineteenth of October and she wants a big dinner."}
+      - {id: j006, days_ago: 220, crowds: m020, text: "My mother had her right hip replaced in March and is back on the bike."}
+      - {id: j007, days_ago: 210, crowds: m026, text: "My brother Emil moved to Hobart for a job on the ferries."}
+      - {id: j008, days_ago: 95, crowds: m034, text: "My friend Cass just started as a paramedic in the city after years in a warehouse."}
+      - {id: j009, days_ago: 28, crowds: m038, text: "I owe Priyanka fifty for the festival tickets."}
+      - {id: j010, days_ago: 300, crowds: m042, text: "My manager is Lucian Marek; he runs the warehouse and signs off the overtime."}
+      - {id: j011, days_ago: 66, crowds: m045, text: "The catalogue reprint has to ship by the twelfth of April or we lose the trade fair."}
+      - {id: j012, days_ago: 150, crowds: m053, text: "I asked Lucian for a raise in February and he said to ask again after stocktake."}
+      - {id: j013, days_ago: 84, crowds: m057, text: "My physio is for my left knee, once a week, after the skiing fall."}
+      - {id: j014, days_ago: 52, crowds: m060, text: "My dentist is Dr Aldridge on Fenwick Street, check-up booked for the third of May."}
+      - {id: j015, days_ago: 80, crowds: m068, text: "The physio gave me wall sits and clamshells to do daily for the knee."}
+      - {id: j016, days_ago: 180, crowds: m072, text: "My usual at Saffron House is the chicken bhuna with a garlic naan."}
+      - {id: j017, days_ago: 88, crowds: m076, text: "My bread works best at 240 degrees with the lid on for thirty minutes, then ten off."}
+      - {id: j018, days_ago: 155, crowds: m082, text: "My mother's lemon drizzle uses three lemons and two hundred grams of everything."}
+      - {id: j019, days_ago: 44, crowds: m088, text: "The boiler service is booked with Tobias Reid for the fourteenth of November."}
+      - {id: j020, days_ago: 296, crowds: m091, text: "The wifi password is on a sticky note inside the fuse cupboard."}
+      - {id: j021, days_ago: 305, crowds: m098, text: "Bins: recycling goes out on alternate Thursdays, general waste every Monday."}
+      - {id: j022, days_ago: 126, crowds: m102, text: "My tomatoes went in the greenhouse on the first of May, four Moneymaker."}
+      - {id: j023, days_ago: 62, crowds: m107, text: "Lisbon is booked for the sixteenth to the twenty-third of September, flying from Bristol."}
+      - {id: j024, days_ago: 170, crowds: m111, text: "My passport runs out in January 2028."}
+      - {id: j025, days_ago: 60, crowds: m117, text: "The car hire in Lisbon is with Estrada Azul, pick up in town, a manual."}
+      - {id: j026, days_ago: 70, crowds: m122, text: "Our choir concert is the Mozart Requiem on the seventh of December at St Brendan's."}
+      - {id: j027, days_ago: 140, crowds: m126, text: "The longest ride I have done is a hundred and forty kilometres, the valley loop."}
+      - {id: j028, days_ago: 24, crowds: m132, text: "I am reading The Salt Roads for book club, we meet on the first Thursday of the month."}
+      - {id: j029, days_ago: 75, crowds: m137, text: "My MOT is due on the twenty-second of September, booked at Graves Motors."}
+      - {id: j030, days_ago: 226, crowds: m140, text: "Home insurance is with Tidemark, renewal is the fifteenth of June."}
+      - {id: j031, days_ago: 176, crowds: m147, text: "My mortgage fix ends in June 2026, I need to start looking in March."}
+      - {id: j032, days_ago: 320, crowds: m152, text: "My husband Ronan's birthday is the second of December and he loves a surprise party."}
+      - {id: j033, days_ago: 262, crowds: m158, text: "Ronan is right-handed but plays the guitar left-handed, which confuses everyone."}
+      - {id: j034, days_ago: 32, crowds: m163, text: "My sister and her son are coming to stay from the twenty-third to the twenty-seventh of November."}
+      - {id: j035, days_ago: 330, crowds: m056, text: "I am allergic to amoxicillin; it gives me a rash."}
+      - {id: j036, days_ago: 318, crowds: m071, text: "I can't stand parsley, it tastes like grass to me."}
+      - {id: j037, days_ago: 240, crowds: m075, text: "My sourdough starter is called Doris and lives on the counter."}
+      - {id: j038, days_ago: 322, crowds: m087, text: "My boiler is a Kestrel 24, fitted in 2017."}
+      - {id: j039, days_ago: 336, crowds: m136, text: "My car is a 2018 Fennick Estate, blue, petrol."}
+      - {id: j040, days_ago: 328, crowds: m151, text: "Our anniversary is the eighth of June; ten years this summer."}
+      # --- the second user's own chatter
+      - {id: j041, days_ago: 10, text: "The warehouse roof leaked onto a pallet of labels."}
+      - {id: j042, days_ago: 15, text: "Pepper dug up the whole herb bed looking for a mole."}
+      - {id: j043, days_ago: 21, text: "Ronan burned the porridge and set off the alarm at six."}
+      - {id: j044, days_ago: 27, text: "Greta wants to walk the coast path next year and I said I would train."}
+      - {id: j045, days_ago: 33, text: "How do you get candle wax out of a tablecloth?"}
+      - {id: j046, days_ago: 33, role: assistant, text: "Freeze it, scrape off what lifts, then iron the rest out through brown paper."}
+      - {id: j047, days_ago: 41, text: "The stocktake found forty boxes nobody had ordered."}
+      - {id: j048, days_ago: 48, text: "Emil sent a photo of a wallaby on his lawn."}
+      - {id: j049, days_ago: 55, text: "The choir tenors have all got the same cold."}
+      - {id: j050, days_ago: 63, text: "I planted garlic by the back wall and forgot to label it."}
+      - {id: j051, days_ago: 72, text: "Cass brought round a chilli that made everyone cry."}
+      - {id: j052, days_ago: 81, text: "The forklift licence renewal is a full day in a cold shed."}
+      - {id: j053, days_ago: 92, text: "My mother has taken up bowls and has opinions about the green."}
+      - {id: j054, days_ago: 103, text: "Suggest a name for a quiz team from a warehouse."}
+      - {id: j055, days_ago: 103, role: assistant, text: "Try Pallet Cleansers, or The Loading Bays if you want something plainer."}
+      - {id: j056, days_ago: 114, text: "The valley road was closed for resurfacing so I rode the long way."}
+      - {id: j057, days_ago: 125, text: "Priyanka has moved into a flat above a bakery and is very smug."}
+      - {id: j058, days_ago: 136, text: "The tide table app was wrong and we got wet feet."}
+      - {id: j059, days_ago: 148, text: "Ronan's school put on a play and the scenery fell over."}
+      - {id: j060, days_ago: 160, text: "I bought a second-hand kayak and have nowhere to keep it."}
+
+queries:
+  # --- plain: one item answers it, asked in the person's own words
+  - {id: q01, kind: plain, text: "How old is my dog?", gold: [m001]}
+  - {id: q02, kind: plain, text: "Where did we get the cat from?", gold: [m008]}
+  - {id: q03, kind: plain, text: "Who takes Biscuit out during the week, and when?", gold: [m012]}
+  - {id: q04, kind: plain, text: "What does Mara do for a living and where is she based?", gold: [m015]}
+  - {id: q05, kind: plain, text: "What is my nephew into these days?", gold: [m019]}
+  - {id: q06, kind: plain, text: "What street is my mother's house on?", gold: [m023]}
+  - {id: q07, kind: plain, text: "What is my sister-in-law's job?", gold: [m029]}
+  - {id: q08, kind: plain, text: "How do Otis and I know each other?", gold: [m033]}
+  - {id: q09, kind: plain, text: "Does Priya eat meat?", gold: [m037]}
+  - {id: q10, kind: plain, text: "Where do I work and what is my role there?", gold: [m041]}
+  - {id: q11, kind: plain, text: "Which firm looks after the cutter blade?", gold: [m050]}
+  - {id: q12, kind: plain, text: "What time of year is my appraisal at work?", gold: [m052]}
+  - {id: q13, kind: plain, text: "Which antibiotic do I react badly to?", gold: [m056]}
+  - {id: q14, kind: plain, text: "What supplement am I meant to take over the winter?", gold: [m063]}
+  - {id: q15, kind: plain, text: "What blood group am I?", gold: [m067]}
+  - {id: q16, kind: plain, text: "Which herb do I hate?", gold: [m071]}
+  - {id: q17, kind: plain, text: "What did I name the bread starter?", gold: [m075]}
+  - {id: q18, kind: plain, text: "How do I take my coffee?", gold: [m081]}
+  - {id: q19, kind: plain, text: "Which day does the vegetable delivery arrive?", gold: [m086]}
+  - {id: q20, kind: plain, text: "What model is our boiler?", gold: [m087]}
+  - {id: q21, kind: plain, text: "What is the paint shade in the lounge?", gold: [m094]}
+  - {id: q22, kind: plain, text: "Who lives next door to us?", gold: [m101]}
+  - {id: q23, kind: plain, text: "Where is the mower kept?", gold: [m105]}
+  - {id: q24, kind: plain, text: "What is the name of the place we booked to sleep in Alfama?", gold: [m110]}
+  - {id: q25, kind: plain, text: "Which cabin do we usually rent at the loch?", gold: [m116]}
+  - {id: q26, kind: plain, text: "Which voice part am I in the choir?", gold: [m121]}
+  - {id: q27, kind: plain, text: "What kind of bicycle do I have?", gold: [m125]}
+  - {id: q28, kind: plain, text: "Where can I use a table saw?", gold: [m131]}
+  - {id: q29, kind: plain, text: "What car do I drive?", gold: [m136]}
+  - {id: q30, kind: plain, text: "Who handles my tax return?", gold: [m146]}
+  - {id: q31, kind: plain, text: "What date did Rowan and I get married on?", gold: [m151]}
+  - {id: q32, kind: plain, text: "What subject does my husband teach, and where?", gold: [m155]}
+  - {id: q33, kind: plain, text: "Which seat do I like when I fly?", gold: [m161]}
+  - {id: q34, kind: plain, text: "What time do I wake up for work?", gold: [m162]}
+  - {id: q35, kind: plain, text: "What unpaid work do I do in town?", gold: [m168]}
+
+  # --- hard: one item answers it, and look-alikes share its words
+  - {id: q36, kind: hard, text: "What food did the vet put the dog on?", gold: [m002], lookalikes: [m003, m004]}
+  - {id: q37, kind: hard, text: "When does the beagle need his rabies jab?", gold: [m005], lookalikes: [m006, m007]}
+  - {id: q38, kind: hard, text: "Who looked after Pim while we were away?", gold: [m013], lookalikes: [m014, m251]}
+  - {id: q39, kind: hard, text: "What date is my sister's birthday?", gold: [m016], lookalikes: [m017, m018]}
+  - {id: q40, kind: hard, text: "Which joint did my mother have replaced?", gold: [m020], lookalikes: [m021, m022]}
+  - {id: q41, kind: hard, text: "Which city does my brother live in now?", gold: [m026], lookalikes: [m027, m028]}
+  - {id: q42, kind: hard, text: "What is Otis doing for work these days?", gold: [m034], lookalikes: [m035, m036]}
+  - {id: q43, kind: hard, text: "How much do I still need to pay Priya back?", gold: [m038], lookalikes: [m039, m040]}
+  - {id: q44, kind: hard, text: "Who do I report to at the press?", gold: [m042], lookalikes: [m043, m044]}
+  - {id: q45, kind: hard, text: "When does the hymn book job have to go out?", gold: [m045], lookalikes: [m046, m047]}
+  - {id: q46, kind: hard, text: "What did my boss say when I asked for more pay?", gold: [m053], lookalikes: [m054, m055]}
+  - {id: q47, kind: hard, text: "What am I seeing the physiotherapist about?", gold: [m057], lookalikes: [m058, m059]}
+  - {id: q48, kind: hard, text: "When is my next dental check-up?", gold: [m060], lookalikes: [m061, m062]}
+  - {id: q49, kind: hard, text: "Which exercises was I told to do for my knee?", gold: [m068], lookalikes: [m069, m070]}
+  - {id: q50, kind: hard, text: "What do I normally order at the curry house?", gold: [m072], lookalikes: [m073, m074]}
+  - {id: q51, kind: hard, text: "What oven settings gave me a good loaf?", gold: [m076], lookalikes: [m077, m078]}
+  - {id: q52, kind: hard, text: "What quantities go into my mother's lemon cake?", gold: [m082], lookalikes: [m083, m084]}
+  - {id: q53, kind: hard, text: "When is the heating engineer coming?", gold: [m088], lookalikes: [m089, m090]}
+  - {id: q54, kind: hard, text: "Where did I leave the note of the wifi login?", gold: [m091], lookalikes: [m092, m093]}
+  - {id: q55, kind: hard, text: "Which day does the ordinary rubbish get collected at home?", gold: [m098], lookalikes: [m099, m100]}
+  - {id: q56, kind: hard, text: "When did this year's tomato plants go in?", gold: [m102], lookalikes: [m103, m104]}
+  - {id: q57, kind: hard, text: "What are the dates of the Portugal trip?", gold: [m107], lookalikes: [m108, m109]}
+  - {id: q58, kind: hard, text: "When does my passport expire?", gold: [m111], lookalikes: [m112, m113]}
+  - {id: q59, kind: hard, text: "Which company is the rental car with in September?", gold: [m117], lookalikes: [m118, m119]}
+  - {id: q60, kind: hard, text: "What are we singing at the December concert, and on what date?", gold: [m122], lookalikes: [m123, m124]}
+  - {id: q61, kind: hard, text: "What is the furthest I have cycled in one go?", gold: [m126], lookalikes: [m127, m128]}
+  - {id: q62, kind: hard, text: "Which book are we on for book club right now?", gold: [m132], lookalikes: [m133, m134]}
+  - {id: q63, kind: hard, text: "When is my car's annual test?", gold: [m137], lookalikes: [m138, m139]}
+  - {id: q64, kind: hard, text: "Who is the house insured with?", gold: [m140], lookalikes: [m138, m142]}
+  - {id: q65, kind: hard, text: "When does my fixed mortgage rate run out?", gold: [m147], lookalikes: [m148, m149]}
+  - {id: q66, kind: hard, text: "When is my husband's birthday?", gold: [m152], lookalikes: [m153, m154]}
+  - {id: q67, kind: hard, text: "Which hand does Rowan write with?", gold: [m158], lookalikes: [m159, m160]}
+  - {id: q68, kind: hard, text: "Which days are my sister and nephew staying with us?", gold: [m163], lookalikes: [m164, m165]}
+
+  # --- several-item: the answer needs every gold item
+  - {id: q69, kind: multi, text: "What frightens Biscuit?", gold: [m009, m010]}
+  - {id: q70, kind: multi, text: "What should I avoid cooking for Dad?", gold: [m024, m025]}
+  - {id: q71, kind: multi, text: "Which food allergies do I need to plan around when Mara and Theo stay?", gold: [m031, m032]}
+  - {id: q72, kind: multi, text: "Who on my team will be gone by the summer?", gold: [m048, m049]}
+  - {id: q73, kind: multi, text: "What sets off my migraines?", gold: [m064, m065]}
+  - {id: q74, kind: multi, text: "Which meals do I cook on the same day every week?", gold: [m079, m080]}
+  - {id: q75, kind: multi, text: "What needs fixing around the house?", gold: [m095, m096, m097]}
+  - {id: q76, kind: multi, text: "What do I cope badly with when travelling?", gold: [m114, m115]}
+  - {id: q77, kind: multi, text: "What woodworking projects have I got on the go?", gold: [m129, m130]}
+  - {id: q78, kind: multi, text: "Which subscriptions am I paying for?", gold: [m143, m144, m145]}
+  - {id: q79, kind: multi, text: "What present ideas do I have for Rowan?", gold: [m156, m157]}
+  - {id: q80, kind: multi, text: "Who has promised which part of the Christmas meal?", gold: [m166, m167]}
