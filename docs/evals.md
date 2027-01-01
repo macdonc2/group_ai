@@ -335,7 +335,17 @@ Two wording checks run without a model:
 ```bash
 python -m agent_system.evals retrieval-set            # counts, wording problems, ready or not
 python -m agent_system.evals retrieval-set --sheet    # every question with its answer and look-alikes
+python -m agent_system.evals retrieval-set --review   # a local page to read each one and mark it
 ```
+
+`--review` opens a page on this machine that shows each question with its answer items, its
+look-alikes and the second user's crowding item, with Keep, Drop and a 1 to 5 realism rating
+(keys: `k`, `d`, `1` to `5`, `u` to undo, arrows to move). Every click is written straight into
+the set's YAML file by editing that question's line, so the comments and layout stay as they
+are and the rulings show up as an ordinary diff to commit. The server listens on 127.0.0.1 only
+and a write needs the token in the page's address. Read the questions before looking at any
+retrieval results: dropping a question because the search failed it makes the number
+meaningless.
 
 **How the questions were made, and what is left for a person.** The method this follows has a
 model write questions from the corpus, a person rate a sample for realism, a model rate the rest
